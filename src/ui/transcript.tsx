@@ -6,7 +6,7 @@ import type { AgentState } from '../shared/state.ts'
 import { Button, COL, Markdown } from './bits.tsx'
 import { attempt, call } from './store.ts'
 
-const PAGE = 200
+const PAGE = 80
 const Step = memo(({ session, agent, i, open, toggle }: { session: string; agent: string; i: Item; open: boolean; toggle: (id: string) => void }) => {
   const [full, setFull] = useState(false), [text, setText] = useState<string>()
   const [got, setGot] = useState<string>()

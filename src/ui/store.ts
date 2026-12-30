@@ -20,12 +20,15 @@ export let app: App = { link: { state: 'connecting' }, loaded: false, platform: 
 
 const listeners = new Set<() => void>()
 let queued = false
-/** Changes are shown once per frame, however many arrive. */
-export function set(p: Partial<App>) {
+let later: ReturnType<typeof setTimeout> | undefined
+const draw = () => { clearTimeout(later); later = undefined; queued = false; listeners.forEach((f) => f()) }
+/** What a person does is shown in the next frame. What agents do is gathered for a moment, so ten busy sessions cannot slow down typing. */
+export function set(p: Partial<App>, soon = true) {
   app = { ...app, ...p }
+  if (!soon) { later ??= setTimeout(draw, 120); return }
   if (queued) return
   queued = true
-  requestAnimationFrame(() => { queued = false; listeners.forEach((f) => f()) })
+  requestAnimationFrame(draw)
 }
 export function useApp(): App { const [, go] = useState(0); useEffect(() => { const f = () => go((n) => n + 1); listeners.add(f); return () => { listeners.delete(f) } }, []); return app }
 /** Counts seconds, for clocks on screen. */
@@ -49,9 +52,9 @@ function push(p: Push) {
     if (p.event.seq <= (seenSeq.get(p.session) ?? 0)) return
     seenSeq.set(p.session, p.event.seq)
     if (!was && p.event.type !== 'created') return
-    const sessions = new Map(app.sessions); sessions.set(p.session, reduce(was, p.event)); set({ sessions })
+    const sessions = new Map(app.sessions); sessions.set(p.session, reduce(was, p.event)); set({ sessions }, false)
   } else if (p.push === 'gone') { const sessions = new Map(app.sessions); sessions.delete(p.session); set({ sessions, ...(app.view.at === 'session' && app.view.id === p.session ? { view: first(sessions) } : {}) }) }
-  else if (p.push === 'procs') set({ procs: p.procs })
+  else if (p.push === 'procs') set({ procs: p.procs }, false)
   else if (p.push === 'agents') set({ agents: p.agents })
   else if (p.push === 'limits') set({ limits: p.limits })
   else if (p.push === 'settings') set({ settings: p.settings })
