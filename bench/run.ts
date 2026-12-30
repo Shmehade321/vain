@@ -67,10 +67,11 @@ export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeo
   try {
     m.agents = [info]; m.settings = { ...DEFAULTS, savings: savingsFor(p.savings) }
     // The person's own skills and servers are off in every run. Only the benchmark's own set differs.
-    const mine = new Set([...SKILLS.map((n) => `skill:${n}`), 'mcp:tracker'])
+    const mine = new Set([...SKILLS.map((n) => `skill:${n}`), 'tracker'])
+    const isOurs = (k: { id: string; name: string; kind: string }) => mine.has(k.kind === 'mcp' ? k.name : k.id)
     const kit = (await m.catalog(repo, p.agent)).kit
-    const ours = pick(p.task.prompt, kit.filter((k) => mine.has(k.id)).map((k) => ({ ...k, untrusted: undefined })), {}, {}, savingsFor(p.savings).pick)
-    const { id } = await m.create({ repo, prompt: p.task.prompt, agent: p.agent, model: p.model, approvals: 'ask', setup: { copy: [], command: '' }, kit: [...ours, ...kit.filter((k) => !mine.has(k.id)).map((k) => ({ ...k, on: false, why: 'Benchmark' }))], remember: {} })
+    const ours = pick(p.task.prompt, kit.filter(isOurs).map((k) => ({ ...k, untrusted: undefined })), {}, {}, savingsFor(p.savings).pick)
+    const { id } = await m.create({ repo, prompt: p.task.prompt, agent: p.agent, model: p.model, approvals: 'ask', setup: { copy: [], command: '' }, kit: [...ours, ...kit.filter((k) => !isOurs(k)).map((k) => ({ ...k, on: false, why: 'Benchmark' }))], remember: {} })
     const { note, holds } = await attend(m, id, began + p.minutes * 60_000)
     const s = m.store.sessions.get(id)!, r = check(p.task, s.dir, path.join(work, 'hidden')), cause = s.agents[0]!.stop?.cause
     return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(used(s)), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined }

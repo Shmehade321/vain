@@ -3,13 +3,16 @@ import path from 'node:path'
 import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { beforeDiff, git, hashFile } from '../git.ts'
-import { inside } from '../paths.ts'
+import { inside, own } from '../paths.ts'
 import { endTree } from '../procs.ts'
 import { Rpc, trust } from './rpc.ts'
 import type { Host, Run, RunOptions, Step } from './types.ts'
 
 /** Codex reports commands wrapped in a shell call. People want to see what they would type. */
 export function unwrap(c: string): string {
+  // Windows: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command 'npm test'
+  const w = /^(?:"[^"]*|\S*)(?:pwsh|powershell)(?:\.exe)?"?(?: -(?!c(?:ommand)?\b)\w+)* -c(?:ommand)? ([\s\S]*)$/i.exec(c)
+  if (w) { const q = /^(['"])([\s\S]*)\1$/.exec(w[1]!); return q ? (q[1] === "'" ? q[2]!.replace(/'\\''|''/g, "'") : q[2]!.replace(/\\(["\\$`])/g, '$1')) : w[1]! }
   const m = /^\S*(?:ba|z|da)?sh(?:\.exe)? -l?c (['"]?)([\s\S]*)\1$/.exec(c)
   return m ? (m[1] === "'" ? m[2]!.replace(/'\\''/g, "'") : m[1] === '"' ? m[2]!.replace(/\\(["\\$`])/g, '$1') : m[2]!) : c
 }
@@ -22,7 +25,7 @@ const text = (t: string) => [{ type: 'text', text: t, text_elements: [] }]
 
 export function startCodex(o: RunOptions, host: Host): Run {
   let main = '', stopping = false, ended = false
-  const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), stopped = new Set<string>(), totals = new Map<string, any>()
+  const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
   const agentOf = (thread: string) => (thread === main ? 'main' : thread)
   const threadOf = (agent: string) => (agent === 'main' ? main : agent)
@@ -56,10 +59,10 @@ export function startCodex(o: RunOptions, host: Host): Run {
     stopped.delete(agent)
     host.state(agent, 'work', 'Thinking')
     const id = threadOf(agent), t = turns.get(id)
-    if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); host.received(); return } catch { /* the turn just ended, so start a new one */ } }
+    if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); steered.set(agent, [...(steered.get(agent) ?? []), words]); return } catch { /* the turn just ended, so start a new one */ } }
     const r = await rpc.call('turn/start', { threadId: id, input: text(words) })
     turns.set(id, r.turn.id)
-    host.received()
+    if (agent === 'main') host.received(words)
   }
   const go = (agent: string, words: string) => { begin(agent, words).catch((e: Error) => { if (!ended && !stopping) { if (agent === 'main') finish({ stderr: rpc.stderr, reported: { message: e.message } }); else host.state(agent, 'failed', oneLine(e.message, 160)) } }) }
   const interrupt = async (thread: string) => { const t = turns.get(thread); if (t) await rpc.call('turn/interrupt', { threadId: thread, turnId: t }, 10_000).catch(() => {}) }
@@ -115,6 +118,13 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
 
   async function completed(agent: string, p: any) {
+    if (p.item.type === 'userMessage') {
+      // Only now has the turn taken in what was sent while it ran.
+      const said = (p.item.content ?? []).map((c: any) => c.text ?? '').join('\n'), left = (steered.get(agent) ?? []).filter((w) => !said.includes(w))
+      steered.set(agent, left)
+      if (agent === 'main') host.received(said)
+      return
+    }
     const i = p.item, step = steps.get(i.id), early = before.get(i.id)
     steps.delete(i.id); before.delete(i.id)
     if (i.type === 'agentMessage') { if (i.text.trim()) host.item(agent, { id: i.id, kind: 'say', text: plain(i.text), cat: 'chat', sent: estimate(i.text), end: Date.now() }); return }
@@ -157,8 +167,9 @@ export function startCodex(o: RunOptions, host: Host): Run {
     }
     if (m === 'item/fileChange/requestApproval') {
       const list = files.get(p.itemId) ?? []
-      if (list.length && !p.grantRoot && list.every((c) => inside(o.dir, c.path) && (!c.kind.move_path || inside(o.dir, c.kind.move_path)))) return { decision: 'accept' }
-      const a = await host.ask({ agent, kind: 'tool', title: 'Change files outside the session folder?', body: list.map((c) => reveal(c.kind.move_path ? `${c.path}\nmoved to ${c.kind.move_path}` : c.path)).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
+      if (list.length && !p.grantRoot && list.every((c) => own(o.dir, c.path) && (!c.kind.move_path || own(o.dir, c.kind.move_path)))) return { decision: 'accept' }
+      const out = !list.length || p.grantRoot || list.some((c) => !inside(o.dir, c.path) || (c.kind.move_path && !inside(o.dir, c.kind.move_path)))
+      const a = await host.ask({ agent, kind: 'tool', title: out ? 'Change files outside the session folder?' : 'Change settings that programs obey?', body: list.map((c) => reveal(c.kind.move_path ? `${c.path}\nmoved to ${c.kind.move_path}` : c.path)).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
       return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
     }
     if (m === 'item/tool/requestUserInput') {
@@ -176,7 +187,11 @@ export function startCodex(o: RunOptions, host: Host): Run {
     send: (t) => go('main', t),
     tell(agent, t) { go(agent, t); return 'now' },
     hold(agent) { held.add(agent); host.unask(agent); void ready.then(() => { const t = threadOf(agent); if (held.has(agent) && turns.has(t)) { cut.add(agent); void interrupt(t) } }).catch(() => {}) },
-    release(agent, t) { if (!held.delete(agent)) return; if (cut.delete(agent) || t) go(agent, t || 'Continue where you left off.') },
+    release(agent, t) {
+      if (!held.delete(agent)) return
+      // An interrupted turn drops what it had not read yet, so say it again.
+      if (cut.delete(agent) || t) { const again = steered.get(agent) ?? []; steered.delete(agent); go(agent, [...again, ...(t ? [t] : [])].join('\n\n') || 'Continue where you left off.') }
+    },
     async stopAgent(agent) { held.delete(agent); cut.delete(agent); stopped.add(agent); await interrupt(threadOf(agent)); host.state(agent, 'stopped', 'Stopped by you') },
     async stop() { if (stopping) return true; stopping = true; return !rpc.child.pid || rpc.child.exitCode !== null || rpc.child.signalCode !== null || endTree(rpc.child.pid) },
   }

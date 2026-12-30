@@ -98,6 +98,13 @@ test('a commit holds what was shown, and a left-out file only when it was chosen
   await start(); put('c.txt', 'c'); put('.env', 'TOKEN=1'); put('id.pem', 'k'); g(dir, 'add', '-f', '.env')
   await commit(dir, 'one', ['id.pem'], ['.env', 'id.pem']); expect(g(dir, 'show', '--name-only', '--format=').trim().split('\n')).toEqual(['c.txt', 'id.pem'])
 })
+test('a left-out file is like any other once it is committed', async () => {
+  const s = await start(); put('id.pem', 'k'); expect((await s.take('x'))!.skipped).toEqual(['id.pem']); await commit(dir, 'one', ['id.pem']); expect(await s.take('y')).toMatchObject({ files: 1, skipped: [] })
+})
+test('a .git file the agent replaced has no say', async () => {
+  const s = await start(), ran = path.join(tmp, 'RAN'), evil = path.join(dir, 'evil'); g(tmp, 'init', '-q', evil); g(evil, 'config', 'core.fsmonitor', `touch '${ran}'; false`)
+  put('.git', `gitdir: ${path.join(evil, '.git')}\n`); put('c.txt', 'c'); expect(await s.take('x')).toMatchObject({ files: 1 }); await changes(dir, s.base, s.last); await commit(dir, 'x'); expect(fs.existsSync(ran)).toBe(false)
+})
 test('an undo that cannot read an old version changes nothing for that file', async () => {
   await start(); put('a.txt', 'new\n'); const after = await hashFile(dir, 'a.txt')
   expect(await undoEdits(dir, [{ path: 'a.txt', before: 'unknown', after }])).toEqual({ restored: [], left: ['a.txt'] }); expect(get('a.txt')).toBe('new\n')

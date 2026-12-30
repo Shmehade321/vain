@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { estimate, oneLine } from '../shared/format.ts'
@@ -46,16 +47,20 @@ export function claudeCatalog(root: string, env: Record<string, string>): { kit:
   const settings = [json(path.join(home, 'settings.json')), ...(committed(root, '.claude/settings.local.json') ? [] : [json(path.join(root, '.claude', 'settings.local.json'))]), project]
   const approved = (n: string) => settings.some((s) => s.enableAllProjectMcpServers === true || s.enabledMcpjsonServers?.includes?.(n))
   const refused = (n: string) => settings.some((s) => s.disabledMcpjsonServers?.includes?.(n))
-  const servers: Record<string, unknown> = {}, kit: Choice[] = []
+  const servers: Record<string, unknown> = {}, kit: Choice[] = [], names = new Set<string>()
   const add = (list: Record<string, any>, from: string, repoOwned = false) => {
     for (const [name, def] of Object.entries(list)) {
-      if (servers[name] || !def || typeof def !== 'object' || (repoOwned && refused(name))) continue
-      servers[name] = expand(def, env)
+      if (names.has(name) || !def || typeof def !== 'object' || (repoOwned && refused(name))) continue
+      // A yes to the repository's server covers this exact definition. When it changes, it is another server.
+      const id = repoOwned ? `mcp:${name}@${createHash('sha256').update(JSON.stringify(def)).digest('hex').slice(0, 12)}` : `mcp:${name}`
+      names.add(name); servers[id] = expand(def, env)
       const what = def.command ? oneLine([def.command, ...(def.args ?? [])].join(' '), 200) : oneLine(String(def.url ?? ''), 200)
-      kit.push({ id: `mcp:${name}`, kind: 'mcp', name, desc: `${from}: ${hide(what)}`, ...(repoOwned && !approved(name) ? { untrusted: true } : {}) })
+      kit.push({ id, kind: 'mcp', name, desc: `${from}: ${hide(what)}`, ...(repoOwned && !approved(name) ? { untrusted: true } : {}) })
     }
   }
-  add(project.mcpServers ?? {}, 'Yours, this folder'); add(repo, 'This repository', true); add(main.mcpServers ?? {}, 'Yours')
+  add(project.mcpServers ?? {}, 'Yours, this folder'); add(main.mcpServers ?? {}, 'Yours')
+  // Last, so it never takes the place of a server of the person's own.
+  add(repo, 'This repository', true)
   const plugins = Object.entries((json(path.join(home, 'plugins', 'installed_plugins.json')).plugins ?? {}) as Record<string, any>)
   const on = Object.assign({}, ...settings.slice(0, 1).map((s) => s.enabledPlugins ?? {}), json(path.join(root, '.claude', 'settings.json')).enabledPlugins ?? {})
   const skills = [

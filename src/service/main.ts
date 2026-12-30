@@ -7,7 +7,7 @@ import { inspect, loginEnv } from './find.ts'
 import { checkRepo, useEnv } from './git.ts'
 import { Manager } from './manager.ts'
 import { dataDir, privateDir } from './paths.ts'
-import { Server } from './server.ts'
+import { type Handlers, Server } from './server.ts'
 import { suggest } from './setup.ts'
 import { Store } from './store.ts'
 
@@ -27,6 +27,9 @@ async function main() {
   process.on('uncaughtException', (e) => { write('crashed', e); out.end(() => process.exit(1)) })
   let server: Server
   const m = new Manager(store, (p) => server?.push(p))
+  // Windows may connect at once, but get no answer before the sessions are there.
+  let up = () => {}
+  const recovered = new Promise<void>((r) => { up = r })
   const look = async (kinds: AgentKind[] = ['claude', 'codex'], fresh = false): Promise<AgentInfo[]> => {
     useEnv(await loginEnv(fresh))
     await Promise.all(kinds.map(async (k) => {
@@ -43,7 +46,7 @@ async function main() {
   let looked: Promise<unknown>
 
   const stop = async () => { server.close(); await m.close(); out.end(() => process.exit(0)); setTimeout(() => process.exit(0), 2_000).unref() }
-  server = new Server(dir, VERSION, {
+  const handlers: Handlers = {
     state: () => ({ sessions: m.list().map((s) => ({ ...s, agents: s.agents.map((a) => ({ ...a, items: a.items.map(({ detail: _, ...i }) => i) })) })), procs: m.procs(), settings: m.settings, agents: m.agents, limits: m.limits, version: VERSION, platform: process.platform }),
     'repo.check': async ({ path: p }) => { const r = await checkRepo(p), s = await suggest(r.root), was = m.settings.repos[r.root]?.setup; return { root: r.root, name: path.basename(r.root), branch: r.branch, dirty: r.dirty, setup: was ?? s.setup, ignored: s.ignored, brings: m.brings(r.root) } },
     catalog: async ({ repo, agent }) => { await looked; return (await m.catalog(repo, agent)).kit },
@@ -65,10 +68,13 @@ async function main() {
     'agent.login': async ({ agent }) => { const a = m.agents.find((x) => x.kind === agent); if (!a?.found) throw new Error('The program was not found'); return login(a, await loginEnv(), dir, () => void look([agent])) },
     'key.set': ({ agent, key }) => { if (key) m.keys[agent] = key; else delete m.keys[agent]; m.agents = m.agents.map((a) => (a.kind === agent ? { ...a, hasKey: !!key } : a)); server.push({ push: 'agents', agents: m.agents }); return null },
     shutdown: () => { setTimeout(() => void stop(), 50); return null },
-  }, () => m.working() || Number(m.busy()))
+  }
+  const held = Object.fromEntries(Object.entries(handlers).map(([k, f]) => [k, async (p: never) => { await recovered; return (f as (p: never) => unknown)(p) }])) as unknown as Handlers
+  server = new Server(dir, VERSION, held, () => m.working() || Number(m.busy()))
 
   if (!(await server.listen())) { process.exit(0) }
-  await m.recover()
+  try { await m.recover() } catch (e) { write('could not read the sessions', e); out.end(() => process.exit(1)); return }
+  up()
   looked = look()
   process.on('SIGTERM', () => void stop()); process.on('SIGINT', () => void stop())
   let quiet = Date.now()

@@ -22,15 +22,15 @@ function AskCard({ s, ask, more }: { s: SessionState; ask: Ask; more: number }) 
         {q.options.map((o) => { const on = (chosen[q.question] ?? []).includes(o.label); return <label key={o.label} class="option"><input type={q.multi ? 'checkbox' : 'radio'} name={ask.id + q.question} checked={on} onChange={() => choose({ ...chosen, [q.question]: q.multi ? (on ? chosen[q.question]!.filter((x) => x !== o.label) : [...(chosen[q.question] ?? []), o.label]) : [o.label] })} /><span><b>{o.label}</b>{o.description && <span class="hint"> {o.description}</span>}</span></label> })}
         <input type="text" aria-label={`Another answer to: ${q.question}`} placeholder="Or write another answer" value={other[q.question] ?? ''} onInput={(e) => setOther({ ...other, [q.question]: e.currentTarget.value })} />
       </fieldset>)}
-      <div class="acts"><Button kind="go" aria-disabled={!ready} disabled={ask.questions!.some((q) => !value(q.question))} onClick={() => reply('allow', undefined, Object.fromEntries(ask.questions!.map((q) => [q.question, value(q.question)])))}>Send answer</Button><Button kind="line" onClick={() => reply('deny')}>Let it decide</Button></div>
+      <div class="acts"><Button kind="go" disabled={!ready || ask.questions!.some((q) => !value(q.question))} onClick={() => reply('allow', undefined, Object.fromEntries(ask.questions!.map((q) => [q.question, value(q.question)])))}>Send answer</Button><Button kind="line" disabled={!ready} onClick={() => reply('deny')}>Let it decide</Button></div>
     </> : <>
       {ask.kind === 'plan' ? <div class="plan scroll" tabIndex={0}><Markdown text={ask.body} /></div> : <pre tabIndex={0} class="code scroll" aria-label="What it wants to run">{ask.body}</pre>}
       {ask.reason && <p class="hint">{ask.reason}</p>}
       <input type="text" class="why" aria-label="Message with your refusal" placeholder={ask.kind === 'plan' ? 'What should change?' : 'If you deny: say what to do instead (optional)'} value={note} onInput={(e) => setNote(e.currentTarget.value)} />
       <div class="acts">
-        <Button kind={ask.risky ? 'line' : 'go'} onClick={() => reply('allow')}>{ask.kind === 'plan' ? 'Approve plan' : 'Allow once'}</Button>
-        {ask.canAlways && <Button kind="line" onClick={() => reply('always')}>Allow for this session</Button>}
-        <Button kind="line" onClick={() => reply('deny', note)}>{ask.kind === 'plan' ? 'Ask for changes' : 'Deny'}</Button>
+        <Button kind={ask.risky ? 'line' : 'go'} disabled={!ready} onClick={() => reply('allow')}>{ask.kind === 'plan' ? 'Approve plan' : 'Allow once'}</Button>
+        {ask.canAlways && <Button kind="line" disabled={!ready} onClick={() => reply('always')}>Allow for this session</Button>}
+        <Button kind="line" disabled={!ready} onClick={() => reply('deny', note)}>{ask.kind === 'plan' ? 'Ask for changes' : 'Deny'}</Button>
       </div>
     </>}
   </section>

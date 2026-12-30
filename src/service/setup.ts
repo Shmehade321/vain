@@ -12,17 +12,19 @@ const LOCK: [string, string][] = [['pnpm-lock.yaml', 'pnpm install --prefer-offl
 /** What a fresh copy of the repository probably needs before an agent can work in it. */
 export async function suggest(root: string): Promise<{ setup: Setup; ignored: string[] }> {
   const ignored = (await git(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).split('\0').filter(Boolean)
-  return { setup: { copy: ignored.filter((f) => COPY.test(f)).slice(0, 20), command: LOCK.find(([f]) => fs.existsSync(path.join(root, f)))?.[1] ?? '' }, ignored: ignored.slice(0, 50) }
+  return { setup: { copy: ignored.filter((f) => COPY.test(f) && inside(root, f)).slice(0, 20), command: LOCK.find(([f]) => fs.existsSync(path.join(root, f)))?.[1] ?? '' }, ignored: ignored.slice(0, 50) }
 }
 
-export function copyFiles(root: string, dir: string, files: string[]) {
+/** Copies files Git ignores into the session's folder. Returns those it could not copy, with the reason. */
+export function copyFiles(root: string, dir: string, files: string[]): string[] {
+  const left: string[] = []
   for (const f of files) {
-    if (!inside(root, f) || !inside(dir, f)) throw new Error(`${f} is outside the repository`)
+    if (!inside(root, f) || !inside(dir, f)) { left.push(`${f} leads to a place outside the repository`); continue }
     const from = path.join(root, f)
     if (!fs.existsSync(from)) continue
-    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
-    fs.copyFileSync(from, path.join(dir, f))
+    try { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.copyFileSync(from, path.join(dir, f)) } catch (e) { left.push(`${f}: ${(e as Error).message}`) }
   }
+  return left
 }
 
 export function runSetup(dir: string, command: string, env: Record<string, string>, started?: (pid: number) => void): Promise<Ran> {

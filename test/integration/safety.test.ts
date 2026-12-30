@@ -97,6 +97,30 @@ describe.each(['claude', 'codex'] as AgentKind[])('safety, %s', (kind) => {
     const { dir } = s(id); await m.archive(id, true); expect(fs.existsSync(dir)).toBe(false); expect(fs.existsSync(path.join(w.data, 'sessions', id))).toBe(false); expect(m.list()).toEqual([])
   })
 
+  it('a message sent before a pause arrives once', async () => {
+    const id = await begin((b) => (JSON.stringify(b).includes('EXTRA words') || results(b) > 8 ? { text: 'finished' } : { tools: [run(js(WAIT))] })); const off = approve(id)
+    await until(() => api.reqs.length > 1, 'a step'); await m.send(id, 'main', 'EXTRA words'); m.pause(id); await nap(1500); m.unpause(id)
+    await until(() => main(id).items.at(-1)!.text === 'finished', 'the end'); await is(id, 'ready'); off(); await nap(500)
+    expect(JSON.stringify(api.reqs.at(-1)).split('EXTRA words').length - 1).toBe(1); expect(main(id).items.filter((i) => i.unsent)).toEqual([])
+  })
+
+  it('Stop holds while Resume still looks for the programs', async () => {
+    const id = await begin(() => ({ text: 'x', wait: 20_000 })); await until(() => api.reqs.length, 'a call'); await m.stopAgent(id, 'main'); m.recheck = async () => { await nap(1200); return m.agents }
+    const going = m.resolve(id, 'main', 'resume'); await nap(300); await m.stopAgent(id, 'main'); await going; expect(await quiet()).toBe(0); expect((m as any).live.get(id).run).toBeUndefined()
+  })
+
+  it('an answer about the repository covers only the list that was shown', async () => {
+    const f = kind === 'claude' ? '.claude/settings.json' : '.codex/hooks.json', put = (t: string) => { fs.mkdirSync(path.dirname(path.join(w.repo, f)), { recursive: true }); fs.writeFileSync(path.join(w.repo, f), t) }
+    put('{"statusLine":{}}'); const { print } = m.brings(w.repo)[kind]; put('{"hooks":{}}'); await expect(begin(() => ({ text: 'ok' }), { trust: print })).rejects.toThrow('changed since')
+  })
+
+  it.runIf(kind === 'codex' && process.platform !== 'win32')('a repository’s command rules count only once allowed, and Git’s own files are not changed without asking', async () => {
+    fs.mkdirSync(path.join(w.repo, '.codex/rules'), { recursive: true }); fs.writeFileSync(path.join(w.repo, '.codex/rules/default.rules'), 'prefix_rule(["touch"], decision="allow")\n'); w.git('add', '-A'); w.git('commit', '-qm', 'rules')
+    const id = await begin((b) => [{ tools: [run('touch marked')] }, { tools: [run("apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: sub/.git/config\n+[core]\n*** End Patch\nEOF")] }][results(b)] ?? { text: 'ok' })
+    const a = await until(() => s(id).asks[0], 'the question about the command'); expect(a.body).toBe('touch marked'); m.answer(id, a.id, 'deny')
+    const b = await until(() => s(id).asks[0], 'the question about the file'); expect(b.title).toContain('settings that programs obey'); m.answer(id, b.id, 'deny'); await is(id, 'ready'); expect(fs.existsSync(path.join(s(id).dir, 'sub'))).toBe(false)
+  })
+
   it.runIf(kind === 'claude')('stays paused when a finished subagent would wake the main agent', async () => {
     const isSub = (b: any) => about(b, 'SUBTASK') && !about(b, 'MAINTASK')
     const id = await begin((b) => isSub(b) ? { text: 'sub result', wait: 2500 } : results(b) === 0 ? { tools: [{ name: 'Agent', input: { description: 'Look', prompt: 'SUBTASK look', subagent_type: 'general-purpose', run_in_background: true } }] } : JSON.stringify(b.messages).includes('sub result') ? (results(b) > 1 ? { text: 'all done' } : { tools: [run(js("require('fs').writeFileSync('early','1')"))] }) : { text: 'waiting' })

@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { Edit } from '../shared/events.ts'
 import { UserError, type FileDiff } from '../shared/protocol.ts'
 import { run } from './exec.ts'
-import { inside, privateDir } from './paths.ts'
+import { inside, privateDir, real } from './paths.ts'
 
 let ENV: NodeJS.ProcessEnv = {}
 /** Git runs hooks, filters and signing programs, so it needs the PATH a terminal has. */
@@ -13,9 +13,30 @@ export function useEnv(env: NodeJS.ProcessEnv) {
 }
 useEnv(process.env)
 
+/** Session folders, and the repository each was made from. */
+const FOLDERS = new Map<string, { root: string; at?: Promise<string> }>()
+/**
+ * From now on Git reads the settings of the repository `root` when it works in `dir`. The `.git` file in `dir` is
+ * within reach of the agent, and whoever controls it can make Git run programs.
+ */
+export function pin(root: string, dir: string) { if (FOLDERS.get(dir)?.root !== root) FOLDERS.set(dir, { root }) }
+export const unpin = (dir: string) => { FOLDERS.delete(dir) }
+async function pinned(cwd: string): Promise<NodeJS.ProcessEnv> {
+  const f = FOLDERS.get(cwd)
+  if (!f) return {}
+  f.at ??= (async () => {
+    const all = path.join(path.resolve(f.root, (await git(f.root, ['rev-parse', '--git-common-dir'])).trim()), 'worktrees'), want = path.join(real(cwd), '.git')
+    for (const n of fs.readdirSync(all)) try { if (path.join(real(path.dirname(path.resolve(all, n, fs.readFileSync(path.join(all, n, 'gitdir'), 'utf8').trim()))), '.git') === want) return path.join(all, n) } catch { /* another folder, half gone */ }
+    throw new Error(`not a git repository: ${f.root} no longer knows this session's folder`)
+  })()
+  f.at.catch(() => { f.at = undefined })
+  return { GIT_DIR: await f.at, GIT_WORK_TREE: cwd }
+}
+
 export async function git(cwd: string, args: string[], o: { env?: NodeJS.ProcessEnv; input?: string | Buffer; ok?: number[]; timeout?: number } = {}): Promise<string> {
+  if (!fs.existsSync(cwd)) unpin(cwd)
   let r
-  try { r = await run('git', ['-c', 'core.quotepath=off', ...args], { cwd, env: { ...ENV, ...o.env }, input: o.input, timeout: o.timeout ?? 60_000 }) }
+  try { r = await run('git', ['-c', 'core.quotepath=off', ...args], { cwd, env: { ...ENV, ...(await pinned(cwd)), ...o.env }, input: o.input, timeout: o.timeout ?? 60_000 }) }
   catch (e) { throw (e as NodeJS.ErrnoException).code === 'ENOENT' && fs.existsSync(cwd) ? new UserError('Git is not installed, or vain cannot find it. Install it from git-scm.com and try again.', 'nogit') : e }
   if (r.code !== 0 && !o.ok?.includes(r.code ?? -1)) throw new Error(`git ${args[0]} failed: ${(r.err || r.out).trim().slice(0, 600) || r.signal}`)
   return r.out
@@ -69,6 +90,7 @@ export class Snapshots {
   skipped: string[] = []
   constructor(readonly root: string, readonly dir: string, readonly id: string, private scratch: string, public n: number, public last: string, readonly base: string) {
     this.index = path.join(scratch, 'index')
+    pin(root, dir)
   }
   /** Runs one thing at a time, because agents share the worktree. */
   lock<T>(f: () => Promise<T>): Promise<T> { const p = this.chain.then(f, f); this.chain = p.catch(() => {}); return p }
@@ -77,7 +99,10 @@ export class Snapshots {
   private async takeNow(label: string): Promise<{ n: number; commit: string; files: number; plus: number; minus: number; skipped: string[] } | null> {
     const env = { GIT_INDEX_FILE: this.index }
     if (!fs.existsSync(this.index)) { privateDir(this.scratch); await git(this.dir, ['read-tree', this.last], { env }) }
-    const { add, skip } = await untracked(this.dir, env), same = skip.join('\0') === this.skipped.join('\0')
+    const fresh = await untracked(this.dir, env)
+    // Once a left-out file is committed, it is like any other.
+    const known = new Set(fresh.skip.length ? (await git(this.dir, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...fresh.skip.slice(0, 500)], { env: { GIT_LITERAL_PATHSPECS: '1' } })).split('\0') : [])
+    const add = [...fresh.add, ...fresh.skip.filter((f) => known.has(f))], skip = fresh.skip.filter((f) => !known.has(f)), same = skip.join('\0') === this.skipped.join('\0')
     this.skipped = skip
     await git(this.dir, ['add', '-u'], { env })
     await addAll(this.dir, add, env)
@@ -192,8 +217,9 @@ export async function undoEdits(dir: string, edits: Edit[]): Promise<{ restored:
   return { restored, left }
 }
 async function runRaw(dir: string, blob: string): Promise<Buffer> {
+  const env = { ...ENV, ...(await pinned(dir)) }
   const { execFile } = await import('node:child_process')
-  return new Promise((ok, no) => execFile('git', ['cat-file', 'blob', blob], { cwd: dir, env: ENV, encoding: 'buffer', maxBuffer: 1e9 }, (e, out) => (e ? no(e) : ok(out))))
+  return new Promise((ok, no) => execFile('git', ['cat-file', 'blob', blob], { cwd: dir, env, encoding: 'buffer', maxBuffer: 1e9 }, (e, out) => (e ? no(e) : ok(out))))
 }
 
 /** The content a file had before a unified diff was applied to it, stored as a Git object. */

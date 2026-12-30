@@ -15,10 +15,10 @@ import { claudeCatalog, claudeHome, hide } from './catalog.ts'
 import { codexCatalog } from './accounts.ts'
 import { Detector, type Failure } from './detector.ts'
 import { loginEnv } from './find.ts'
-import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits } from './git.ts'
+import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits, unpin } from './git.ts'
 import { handover } from './handover.ts'
 import { inside } from './paths.ts'
-import { brought } from './trust.ts'
+import { brought, covers } from './trust.ts'
 import { all, end, endTree, label, type Mark, memory, type P, readTail, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
 import type { Store } from './store.ts'
@@ -38,7 +38,8 @@ interface Live {
   detector: Detector
   asks: Map<string, (a: Answer) => void>
   waits: Map<string, (v: { deny?: string; allow?: boolean }) => void>
-  unsent: { agent: string; id: string; text: string }[]
+  /** `given` means the program that runs now has it, but has not shown so yet. */
+  unsent: { agent: string; id: string; text: string; given?: boolean }[]
   bg: Map<string, Bg>
   procs: Proc[]
   born: Map<number, number>
@@ -142,15 +143,15 @@ export class Manager {
     this.catalogs.set(key, { at: Date.now(), value })
     value.catch(() => this.catalogs.delete(key))
     const c = await value
-    return { servers: c.servers, kit: c.kit.map((k) => (k.tokens === undefined && this.costs[k.id] !== undefined ? { ...k, tokens: this.costs[k.id] } : k)) }
+    return { servers: c.servers, kit: c.kit.map((k) => (k.tokens === undefined && this.costs[k.id.replace(/@.*/, '')] !== undefined ? { ...k, tokens: this.costs[k.id.replace(/@.*/, '')] } : k)) }
   }
 
   /** True when nothing in the repository runs by itself, or when the person allowed exactly what is there now. */
   private trusted(agent: AgentKind, repo: string, dir = repo): boolean {
-    return [repo, dir].every((d) => { const b = brought(d, agent); return !b.print || this.settings.repos[repo]?.trust?.[agent] === b.print })
+    return [...new Set([repo, dir])].every((d) => covers(this.settings.repos[repo]?.trust?.[agent], brought(d, agent).print))
   }
 
-  brings(repo: string) { const of = (a: AgentKind) => ({ what: brought(repo, a).what, allowed: this.trusted(a, repo) }); return { claude: of('claude'), codex: of('codex') } }
+  brings(repo: string) { const of = (a: AgentKind) => ({ ...brought(repo, a), allowed: this.trusted(a, repo) }); return { claude: of('claude'), codex: of('codex') } }
 
   // ---- a session's life
 
@@ -158,13 +159,14 @@ export class Manager {
     const prompt = n.prompt.trim()
     if (!prompt) throw new UserError('Write what the agent should do first.', 'noprompt')
     const repo = await checkRepo(n.repo), print = brought(repo.root, n.agent).print
+    if (n.trust !== undefined && !covers(n.trust, print)) throw new UserError('The settings this repository brings changed since you looked at them. Look at the list again.', 'changed')
     const id = randomBytes(5).toString('hex'), title = short(oneLine(prompt.split('\n')[0]!, 200))
     const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '') || 'task'
     const branch = `vain/${slug}-${id.slice(0, 4)}`, dir = path.join(this.store.dir, 'worktrees', id, path.basename(repo.root).replace(/[^\w.-]/g, '-') || 'repo')
     await addWorktree(repo.root, dir, branch, repo.head)
     this.emit(id, { type: 'created', schema: 1, id, title, repo: repo.root, repoName: path.basename(repo.root), dir, branch, base: repo.head, baseBranch: repo.branch, agent: n.agent, model: n.model || undefined, approvals: n.approvals, setup: n.setup, kit: n.kit, prompt })
     const was = this.settings.repos[repo.root] ?? {}
-    this.settings = { ...this.settings, recents: [repo.root, ...this.settings.recents.filter((r) => r !== repo.root)].slice(0, 12), repos: { ...this.settings.repos, [repo.root]: { ...was, setup: n.setup, agent: n.agent, approvals: n.approvals, model: { ...was.model, [n.agent]: n.model }, kit: { ...was.kit, ...n.remember }, trust: { ...was.trust, [n.agent]: n.trust ? print : undefined } } } }
+    this.settings = { ...this.settings, recents: [repo.root, ...this.settings.recents.filter((r) => r !== repo.root)].slice(0, 12), repos: { ...this.settings.repos, [repo.root]: { ...was, setup: n.setup, agent: n.agent, approvals: n.approvals, model: { ...was.model, [n.agent]: n.model }, kit: { ...was.kit, ...n.remember }, trust: { ...was.trust, [n.agent]: n.trust } } } }
     this.saveSettings()
     this.say(this.at(id), 'main', prompt)
     void this.guard(id, () => this.begin(id))
@@ -190,7 +192,8 @@ export class Manager {
     const turn = ++l.turn, mine = () => l.turn === turn && this.live.get(id) === l
     l.starting = true
     try {
-      copyFiles(s.repo, s.dir, s.setup.copy)
+      const left = copyFiles(s.repo, s.dir, s.setup.copy)
+      if (left.length) this.note(id, `Not copied into the session's folder: ${left.join('; ')}.`)
       if (s.setup.command) {
         const item = `setup-${Date.now()}`
         this.emit(id, { type: 'item', agent: 'main', item: { id: item, kind: 'tool', verb: 'Set up with', text: s.setup.command, cat: 'out' } })
@@ -232,19 +235,27 @@ export class Manager {
     if (info.tooOld) return this.fail(id, { cause: 'start', head: `${name} is too old`, text: `Vain needs version ${info.tooOld} or newer to hold and explain agents reliably. Update ${name}, then resume.`, proof: [{ a: 'Installed', b: info.version ?? 'unknown' }], actions: ['settings', 'resume'] })
     const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined
     if (this.settings.auth[s.agent] === 'key' && !key) return this.fail(id, { cause: 'signedout', head: `${name} is waiting for its API key`, text: 'Vain keeps keys in the app, not in the background service. Add the key in Settings, then resume.', proof: [], actions: ['settings', 'resume'] })
-    const env = await loginEnv(), { servers } = await this.catalog(s.repo, s.agent).catch(() => ({ servers: {} }))
+    const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
     if (!mine()) return
     // Paused while the settings were read: wait again before anything can use tokens.
     if (l.paused) return this.launch(id, l, turn, mine)
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.agent === 'codex' ? s.dir : s.repo), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent === 'claude' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const gone = s.agent === 'claude' && found ? s.kit.filter((k) => k.kind === 'mcp' && k.on && !servers[k.id]) : []
+    if (gone.length) {
+      this.emit(id, { type: 'kit', kit: s.kit.map((k) => (gone.includes(k) ? { ...k, on: false, why: 'Not loaded: it was changed or removed since you turned it on' } : k)) })
+      this.note(id, `Not loaded, because ${gone.length === 1 ? 'it was' : 'they were'} changed or removed since you turned ${gone.length === 1 ? 'it' : 'them'} on: ${gone.map((k) => k.name).join(', ')}. A new session shows what is there now.`)
+    }
     l.detector = new Detector(this.settings.savings.loop ? this.settings.loopCount : Infinity, this.settings.savings.loop ? this.settings.budget : Infinity)
     const main = this.agent(id, 'main')
     if (main.code !== 'work' || main.stop) this.emit(id, { type: 'cleared', agent: 'main', how: 'Starting' })
     else this.emit(id, { type: 'now', agent: 'main', now: `Starting ${name}` })
     l.run = (s.agent === 'claude' ? startClaude : startCodex)(o, this.host(id, turn))
-    const waiting = l.unsent.filter((u) => u.agent === 'main').map((u) => u.text)
-    l.run.send(waiting.join('\n\n') || CONTINUE)
+    for (const u of l.unsent) u.given = false
+    l.run.send(this.waiting(l) || CONTINUE)
   }
+  /** What the main agent has not been given yet. From here on it counts as given. */
+  private waiting(l: Live) { const w = l.unsent.filter((u) => u.agent === 'main' && !u.given); for (const u of w) u.given = true; return w.map((u) => u.text).join('\n\n') }
+  private note(id: string, text: string) { this.emit(id, { type: 'item', agent: 'main', item: { id: `n-${randomBytes(5).toString('hex')}`, kind: 'note', cat: 'chat', end: Date.now(), text } }) }
 
   private host(id: string, turn: number): Host {
     const l = this.at(id), mine = () => l.turn === turn && this.live.has(id)
@@ -276,7 +287,7 @@ export class Manager {
         })
       },
       native: (n) => { if (mine() && this.state(id).native !== n) emit({ type: 'native', id: n }) },
-      received: () => { if (!mine()) return; const sent = l.unsent.filter((u) => u.agent === 'main'); l.unsent = l.unsent.filter((u) => u.agent !== 'main'); for (const u of sent) emit({ type: 'itemDone', agent: u.agent, id: u.id, patch: { unsent: false } }) },
+      received: (text) => { if (!mine()) return; const sent = l.unsent.filter((u) => u.agent === 'main' && u.given && (text === undefined || text.includes(u.text))); l.unsent = l.unsent.filter((u) => !sent.includes(u)); for (const u of sent) emit({ type: 'itemDone', agent: u.agent, id: u.id, patch: { unsent: false } }) },
       before: async (step) => (mine() ? this.before(id, step) : { deny: 'Vain stopped this agent.' }),
       after: async (step, outcome) => { if (mine()) await this.after(id, step, outcome) },
       edited: (agent, file, before, after) => { if (!mine()) return; emit({ type: 'edit', agent, edit: { path: file, before, after } }); l.detector.saw(agent, `${file}:${after}`, `Edited ${file}`) },
@@ -413,7 +424,7 @@ export class Manager {
       if (l.paused) return { how: 'paused' }
       const others = this.state(id).agents.some((x) => x.parent && x.code === 'work')
       if (!l.run || (l.kitDirty && a.code !== 'work' && !others)) await this.guard(id, () => this.begin(id))
-      else l.run.send(words)
+      else { const w = this.waiting(l); if (w) l.run.send(w) }
       return { how: 'Sent' }
     }
     if (!l.run) throw new UserError(`${a.name} is not running. Send the message to the main agent instead.`, 'norun')
@@ -435,8 +446,8 @@ export class Manager {
     this.goOn(l)
     for (const a of this.state(id).agents) if (a.code === 'paused') { this.emit(id, { type: 'agentState', agent: a.id, code: 'work', now: 'Continuing' }); l.run?.release(a.id) }
     if (idle) l.run?.release('main')
-    const waiting = l.unsent.filter((u) => u.agent === 'main').map((u) => u.text)
-    if (waiting.length) l.run?.send(waiting.join('\n\n'))
+    const waiting = l.run ? this.waiting(l) : ''
+    if (waiting) l.run?.send(waiting)
   }
   private goOn(l: Live) { l.paused = false; for (const f of l.resumed.splice(0)) f() }
   /** Opens what would otherwise stay shut: a hold that outlived its turn, or a pause with nobody left to pause. */
@@ -465,12 +476,12 @@ export class Manager {
     if (a.code !== 'work' && a.code !== 'held' && a.code !== 'paused' && !l.run && !l.starting) return
     // From here on, a start or setup that is still under way finds that it is no longer wanted.
     l.turn++
-    const run = l.run, setup = l.setup; l.run = undefined; l.pid = undefined; l.setup = undefined; l.starting = false
+    const run = l.run, setup = l.setup, marks = l.marks; l.run = undefined; l.pid = undefined; l.setup = undefined; l.starting = false
     this.goOn(l)
     this.dropWaiting(id, 'You stopped the agent')
     this.closeAgents(this.state(id), 'Stopped by you')
     this.emit(id, { type: 'agentState', agent: 'main', code: 'stopped', now: 'Stopped by you' })
-    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await end(l.marks).then(() => true, () => false)].every((x) => x !== false)
+    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await end(marks).then(() => true, () => false)].every((x) => x !== false)
     if (!clean) this.emit(id, { type: 'item', agent: 'main', item: { id: `left-${Date.now()}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Vain stopped the agent, but could not list the programs on this computer. Something the agent started may still be running.' } })
     await this.settle(id)
   }
@@ -497,7 +508,10 @@ export class Manager {
       if (action === 'skip-setup') l.skipSetup = true
       if (words) this.say(l, 'main', words)
       this.emit(id, { type: 'cleared', agent: 'main', how: 'Starting' })
+      const turn = l.turn
       if (action === 'resume') this.agents = await this.recheck()
+      // Stopped, archived or started with a message meanwhile.
+      if (l.turn !== turn || this.live.get(id) !== l || l.run) return {}
       if (!l.starting) await this.guard(id, () => this.begin(id))
       return {}
     }
@@ -567,6 +581,7 @@ export class Manager {
     await this.stopAgent(id, 'main').catch((e) => console.error('stopping before archiving failed', id, e))
     while (l.snapping) await l.snapping
     this.live.delete(id)
+    unpin(s.dir)
     await removeWorktree(s.repo, s.dir, id)
     fs.rmSync(path.join(this.store.dir, 'worktrees', id), { recursive: true, force: true })
     this.emit(id, { type: 'archived' })
@@ -580,8 +595,9 @@ export class Manager {
     const s = this.state(id), l = this.at(id)
     if (s.agents.some((a) => a.code === 'work' || a.code === 'held' || a.code === 'paused')) throw new UserError('Wait until the agents finish, or stop them, before you start a new conversation.', 'busy')
     if (!text.trim()) throw new UserError('The handover is empty.', 'empty')
-    l.turn++; const run = l.run; l.run = undefined; l.starting = true
+    const turn = ++l.turn, run = l.run; l.run = undefined; l.starting = true
     await run?.stop()
+    if (l.turn !== turn || this.live.get(id) !== l) return
     l.starting = false
     await this.guard(id, () => this.anew(id, text.trim(), 'A new conversation starts here, with the handover you approved'))
   }

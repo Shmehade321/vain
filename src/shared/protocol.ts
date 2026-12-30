@@ -3,14 +3,14 @@ import type { Choice } from './picker.ts'
 import type { SessionState } from './state.ts'
 import type { Settings } from './settings.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 export interface Proc { id: string; session: string; command: string; state: 'running' | 'exited'; ok?: boolean; since: number; until?: number; cpu?: number; memory?: number; hasLog: boolean; kind: 'command' | 'server' }
 export interface AgentInfo { kind: AgentKind; found: boolean; path?: string; version?: string; tooOld?: string; signedIn?: boolean; account?: string; envKey: boolean; error?: string; hasKey: boolean }
-export interface RepoInfo { root: string; name: string; branch: string; dirty: number; setup: Setup; ignored: string[]; /** What the repository's own agent settings would run, and whether the person allowed that. */ brings: Record<AgentKind, { what: { file: string; does: string }[]; allowed: boolean }> }
+export interface RepoInfo { root: string; name: string; branch: string; dirty: number; setup: Setup; ignored: string[]; /** What the repository's own agent settings would run, and whether the person allowed that. */ brings: Record<AgentKind, { what: { file: string; does: string }[]; allowed: boolean; /** Names exactly what is listed. Send it back to allow that and nothing else. */ print?: string }> }
 export interface FileDiff { path: string; old?: string; status: 'added' | 'changed' | 'deleted' | 'renamed'; plus: number; minus: number; binary: boolean; hunks: string; cut: boolean }
 export interface Limits { agent: AgentKind; text: string; percent?: number; resets?: number }
-export interface NewSession { repo: string; prompt: string; agent: AgentKind; model?: string; approvals: Approvals; setup: Setup; kit: KitItem[]; remember: Record<string, boolean>; trust?: boolean }
+export interface NewSession { repo: string; prompt: string; agent: AgentKind; model?: string; approvals: Approvals; setup: Setup; kit: KitItem[]; remember: Record<string, boolean>; /** The `print` of what the person allowed. */ trust?: string }
 
 /** What the window can ask the service to do. */
 export interface Methods {

@@ -11,7 +11,7 @@ export function world(name: string) {
   const home = path.join(base, 'home'), data = path.join(base, 'data'), repo = path.join(base, 'shop repo')
   for (const d of [home, data, repo, path.join(home, '.codex')]) fs.mkdirSync(d, { recursive: true })
   const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' })
-  git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.com')
+  git('init', '-q', '-b', 'main'); git('config', 'core.autocrlf', 'false'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.com')
   fs.writeFileSync(path.join(repo, 'cart.js'), 'export const total = (a, b) => a + b\n')
   fs.writeFileSync(path.join(repo, 'big.txt'), Array.from({ length: 3000 }, (_, i) => `row ${i}`).join('\n') + '\n')
   git('add', '-A'); git('commit', '-qm', 'start')
@@ -20,7 +20,9 @@ export function world(name: string) {
 export type World = ReturnType<typeof world>
 /** The environment the agents see: nothing from the machine that runs the tests except the PATH. */
 export function env(w: World, more: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH!, HOME: w.home, USERPROFILE: w.home, SHELL: '/bin/sh', CODEX_HOME: path.join(w.home, '.codex'), VAIN_DATA: w.data, VAIN_NO_LOGIN_SHELL: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', TMPDIR: os.tmpdir(), ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot!, APPDATA: process.env.APPDATA!, LOCALAPPDATA: process.env.LOCALAPPDATA!, ComSpec: process.env.ComSpec! } : {}), ...more }
+  // Windows programs need many variables of the system. Only what could change an agent is left out.
+  const system = process.platform === 'win32' ? Object.fromEntries(Object.entries(process.env).filter(([k]) => !/claude|anthropic|openai|codex|^home$|^userprofile$|^path$|vain/i.test(k))) as Record<string, string> : {}
+  return { ...system, PATH: process.env.PATH!, HOME: w.home, USERPROFILE: w.home, SHELL: '/bin/sh', CODEX_HOME: path.join(w.home, '.codex'), VAIN_DATA: w.data, VAIN_NO_LOGIN_SHELL: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', TMPDIR: os.tmpdir(), ...more }
 }
 export async function until<T>(f: () => T | undefined | false | null, what: string, ms = 30_000): Promise<T> {
   const t = Date.now()

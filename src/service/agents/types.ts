@@ -27,8 +27,8 @@ export interface Host {
   itemDone(agent: string, id: string, patch: Partial<Item>): void
   usage(agent: string, usage: Usage, delta: { input: number; cacheWrite: number; cacheRead: number; output: number }): void
   native(id: string): void
-  /** The agent showed that it has everything sent so far. */
-  received(): void
+  /** The agent has these words, or everything handed to it so far. */
+  received(text?: string): void
   /** Runs before a step. The person may refuse it, or allow it without a second question. */
   before(step: Step): Promise<{ deny?: string; allow?: boolean }>
   /** Runs after a step. */

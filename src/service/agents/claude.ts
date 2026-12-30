@@ -5,7 +5,7 @@ import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { direct } from '../find.ts'
 import { hashFile } from '../git.ts'
-import { inside, real } from '../paths.ts'
+import { own } from '../paths.ts'
 import { endTree } from '../procs.ts'
 import { mayTrim, trim } from '../trim.ts'
 import { instructions } from '../trust.ts'
@@ -93,9 +93,6 @@ export function startClaude(o: RunOptions, host: Host): Run {
     key: str(i.command) || `${tool} ${JSON.stringify(i).slice(0, 2_000)}`,
   })
 
-  /** Files an agent may edit without a question: those in its folder that nothing runs by itself. */
-  const own = (f: string) => inside(o.dir, f) && !/^(\.git|\.claude|\.codex|\.vscode|\.husky|\.mcp\.json)([\\/]|$)/i.test(path.relative(real(o.dir), real(f)))
-
   const pre: HookCallback = async (x, _id, { signal }) => {
     if (x.hook_event_name !== 'PreToolUse') return {}
     const agent = agentOf(x), i = (x.tool_input ?? {}) as Input
@@ -110,7 +107,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     if (v.deny !== undefined) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: v.deny } }
     if (s.writes) before.set(s.id, { path: s.writes, hash: await hashFile(o.dir, s.writes) })
     const additionalContext = context(agent)
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(v.allow || (s.writes && own(s.writes)) ? { permissionDecision: 'allow' as const } : {}), ...(additionalContext ? { additionalContext } : {}) } }
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(v.allow || (s.writes && own(o.dir, s.writes)) ? { permissionDecision: 'allow' as const } : {}), ...(additionalContext ? { additionalContext } : {}) } }
   }
 
   const post: HookCallback = async (x, _id, { signal }) => {
@@ -172,7 +169,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     settingSources: o.trust ? ['user', 'project', 'local'] : ['user'], projectConfigRoot: o.root,
     additionalDirectories: [o.outputs], permissionMode: 'default', canUseTool,
     settings: { skillOverrides: off }, settingsDelivery: 'initialize',
-    mcpServers: Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && k.on && o.servers[k.name]).map((k) => [k.name, o.servers[k.name]])) as Options['mcpServers'], strictMcpConfig: true, mcpServersDelivery: 'initialize',
+    mcpServers: Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && k.on && o.servers[k.id]).map((k) => [k.name, o.servers[k.id]])) as Options['mcpServers'], strictMcpConfig: true, mcpServersDelivery: 'initialize',
     ...(o.approvals === 'sandbox' ? { sandbox: { enabled: true, autoAllowBashIfSandboxed: true, failIfUnavailable: true } } : {}),
     perTaskStopAffordance: true, forwardSubagentText: true,
     hooks: {

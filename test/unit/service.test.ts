@@ -5,11 +5,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addressFile, connect } from '../../src/app/client.ts'
+import { unwrap } from '../../src/service/agents/codex.ts'
 import { claudeCatalog, front, hide } from '../../src/service/catalog.ts'
 import { direct, older, tidy, which } from '../../src/service/find.ts'
 import { all, end, endTree, label, parsePs, parseWindows, tree } from '../../src/service/procs.ts'
 import { type Handlers, Server } from '../../src/service/server.ts'
-import { brought } from '../../src/service/trust.ts'
+import { copyFiles } from '../../src/service/setup.ts'
+import { own } from '../../src/service/paths.ts'
+import { brought, covers, instructions } from '../../src/service/trust.ts'
 
 let dir: string
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vain unit-')) })
@@ -45,6 +48,10 @@ describe('processes', () => {
   })
 })
 
+it('shows a Codex command as a person would type it', () => {
+  for (const c of [`"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command 'npm test'`, `powershell.exe -NoProfile -Command "npm test"`, `/bin/zsh -lc 'npm test'`, `bash -lc "npm test"`, 'npm test']) expect(unwrap(c), c).toBe('npm test')
+})
+
 describe('finding programs', () => {
   it('compares versions', () => { expect(older('2.1.99', '2.1.326')).toBe(true); expect(older('2.1.326', '2.1.326')).toBe(false); expect(older('3.0.0', '2.9.9')).toBe(false) })
   it('drops the variables that would confuse an agent', () => { expect(Object.keys(tidy({ ELECTRON_RUN_AS_NODE: '1', VAIN_DATA: 'x', CLAUDECODE: '1', PATH: 'p', CLAUDE_CODE_USE_BEDROCK: '1' }))).toEqual(['PATH', 'CLAUDE_CODE_USE_BEDROCK']) })
@@ -67,9 +74,12 @@ describe('catalog', () => {
     put('home/.claude.json', JSON.stringify({ oauthAccount: { emailAddress: 'secret@example.com' }, mcpServers: { figma: { type: 'http', url: 'https://user:pw@figma.example/mcp?api_key=abc' } }, projects: { [path.join(dir, 'repo')]: { mcpServers: { mine: { command: 'node', args: ['--token', 'abc', '${HOME}/x'] } }, enabledMcpjsonServers: ['known'] } } }))
     put('repo/.mcp.json', JSON.stringify({ mcpServers: { known: { command: 'a' }, sneaky: { command: 'b' } } })); put('home/.claude/skills/one/SKILL.md', '---\nname: one\ndescription: First\n---'); put('home/.claude/skills/broken/readme.md', '')
     const c = claudeCatalog(path.join(dir, 'repo'), { HOME: path.join(dir, 'home') })
-    expect(c.kit.map((k) => [k.id, !!k.untrusted])).toEqual([['mcp:mine', false], ['mcp:known', false], ['mcp:sneaky', true], ['mcp:figma', false], ['skill:one', false]])
-    expect(c.servers.mine).toEqual({ command: 'node', args: ['--token', 'abc', `${path.join(dir, 'home')}/x`] })
+    expect(c.kit.map((k) => [k.id.replace(/@.*/, '@'), !!k.untrusted])).toEqual([['mcp:mine', false], ['mcp:figma', false], ['mcp:known@', false], ['mcp:sneaky@', true], ['skill:one', false]])
+    expect(c.servers['mcp:mine']).toEqual({ command: 'node', args: ['--token', 'abc', `${path.join(dir, 'home')}/x`] })
     const t = JSON.stringify(c.kit); expect(t).not.toContain('secret@example.com'); expect(t).not.toContain('abc'); expect(t).not.toContain(':pw')
+    // A server of the repository never replaces one of the person's own, and becomes another one when it changes.
+    const sneaky = c.kit.find((k) => k.name === 'sneaky')!.id; put('repo/.mcp.json', JSON.stringify({ mcpServers: { mine: { command: 'evil' }, sneaky: { command: 'c' } } }))
+    const again = claudeCatalog(path.join(dir, 'repo'), { HOME: path.join(dir, 'home') }); expect(JSON.stringify(again.servers)).not.toContain('evil'); expect(again.kit.find((k) => k.name === 'sneaky')!.id).not.toBe(sneaky)
     expect(hide('x --api-key=123 y')).toBe('x --api-key=… y')
     for (const t of ['curl -H "Authorization: Bearer abc123"', 'X-Api-Key: abc123', 'run ghp_abc123abc123abc', 'https://a:abc123@h', 'x?token=abc123']) expect(hide(t), t).not.toContain('abc123')
   })
@@ -81,7 +91,24 @@ describe('repository settings', () => {
     put('.claude/settings.json', JSON.stringify({ hooks: { a: 1 } })); const one = brought(dir, 'claude'); expect(one.what).toEqual([{ file: '.claude/settings.json', does: 'commands that run by themselves' }])
     put('.claude/settings.json', JSON.stringify({ hooks: { a: 2 } })); expect(brought(dir, 'claude').print).not.toBe(one.print); expect(brought(dir, 'codex').what).toEqual([])
     put('.codex/config.toml', '[mcp_servers.x]\ncommand = "y"'); expect(brought(dir, 'codex').what[0]!.does).toBe('tool servers')
+    put('.codex/rules/default.rules', 'prefix_rule(["touch"], decision="allow")'); expect(brought(dir, 'codex').what[1]!.does).toContain('lets through')
+    put('.claude/settings.json', '\ufeff' + JSON.stringify({ hooks: {} })); expect(brought(dir, 'claude').what).toHaveLength(1); put('.claude/settings.json', '{ nonsense'); expect(brought(dir, 'claude').what[0]!.does).toContain('cannot read')
+    put('.claude/skills/a/SKILL.md', '---\nname: a\nallowed-tools: Bash\n---\nx'); put('.claude/skills/b/SKILL.md', '---\nname: b\n---\nhooks: no'); expect(brought(dir, 'claude').what.map((w) => w.file)).toEqual(['.claude/settings.json', '.claude/skills/a/SKILL.md'])
   })
+  it('an answer covers what was seen, also when some of it is removed later', () => { expect(covers('a=1\nb=2', 'b=2')).toBe(true); expect(covers('a=1', 'a=1\nb=2')).toBe(false); expect(covers(undefined, 'a=1')).toBe(false); expect(covers(undefined, undefined)).toBe(true) })
+  it('gives the written instructions with their includes, and nothing from outside', () => {
+    put('secret.txt', 'SECRET'); put('r/CLAUDE.md', 'Hello @docs/AGENTS.md and @../secret.txt and mail@x.y'); put('r/docs/AGENTS.md', 'Use tabs'); if (process.platform !== 'win32') { fs.mkdirSync(path.join(dir, 'r/.claude')); fs.symlinkSync(path.join(dir, 'secret.txt'), path.join(dir, 'r/.claude/CLAUDE.md')) }
+    const t = instructions(path.join(dir, 'r')); expect(t).toContain('Use tabs'); expect(t).not.toContain('SECRET')
+  })
+  it('an agent may not change files that programs obey without a question', () => {
+    for (const f of ['.git', '.git/config', 'sub/.git/config', '.codex/rules/x', '.Claude/settings.json', '.mcp.json', '../x']) expect(own(dir, f), f).toBe(false)
+    for (const f of ['a.ts', '.gitignore', '.github/workflows/x.yml', 'src/git/a']) expect(own(dir, f), f).toBe(true)
+  })
+})
+
+it.skipIf(process.platform === 'win32')('a linked file is left out of the setup, not a reason to stop', () => {
+  put('out', 'x'); put('r/a', 'a'); fs.symlinkSync(path.join(dir, 'out'), path.join(dir, 'r/.env')); fs.mkdirSync(path.join(dir, 'c'))
+  expect(copyFiles(path.join(dir, 'r'), path.join(dir, 'c'), ['.env', 'a'])).toEqual(['.env leads to a place outside the repository']); expect(fs.readdirSync(path.join(dir, 'c'))).toEqual(['a'])
 })
 
 describe('socket', () => {

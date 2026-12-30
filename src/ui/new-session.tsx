@@ -12,7 +12,7 @@ const base = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 export function NewSession() {
   const [text, setText] = useState(kept.text), [folder, setFolder] = useState(app.settings.recents[0] ?? ''), [repo, setRepo] = useState<RepoInfo>(), [problem, setProblem] = useState<string>()
   const [agent, setAgent] = useState<AgentKind>('claude'), [approvals, setApprovals] = useState<Approvals>('ask'), [model, setModel] = useState('')
-  const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false), [trust, setTrust] = useState(false)
+  const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false), [trust, setTrust] = useState(false), [look, setLook] = useState(0)
   const touched = useRef(false)
 
   useEffect(() => {
@@ -27,7 +27,7 @@ export function NewSession() {
       setApprovals(p?.approvals ?? 'ask')
     }, (e: Error) => on && setProblem(e.message))
     return () => { on = false }
-  }, [folder])
+  }, [folder, look])
   useEffect(() => { if (repo) setTrust(repo.brings[agent].allowed && repo.brings[agent].what.length > 0) }, [repo, agent])
   useEffect(() => { if (repo) setModel(app.settings.repos[repo.root]?.model?.[agent] ?? '') }, [repo, agent])
   useEffect(() => {
@@ -46,7 +46,7 @@ export function NewSession() {
   const start = async () => {
     if (!repo || !text.trim() || busy) return
     setBusy(true)
-    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now, trust }))
+    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
     setBusy(false)
     if (r) { kept.text = ''; set({ view: { at: 'session', id: r.id }, tab: 'Subagents' }) }
   }
@@ -56,10 +56,10 @@ export function NewSession() {
     <div class="line">
       <div role="group" aria-label="Agent" class="pair">{(['claude', 'codex'] as const).map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}>{AGENT[k]}</Button>)}</div>
       {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
-      <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) setFolder(p) }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
+      <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) { setFolder(p); setLook((n) => n + 1) } }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
       <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
     </div>
-    {problem && <div class="card bad" role="alert"><p>{problem}</p></div>}
+    {problem && <div class="card bad" role="alert"><p>{problem}</p><div class="acts"><Button kind="line" onClick={() => setLook((n) => n + 1)}>Check again</Button></div></div>}
     {info && !info.found && <div class="card need"><h3>Vain cannot find {AGENT[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
     {info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
     {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}</p>}
