@@ -13,5 +13,6 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: npm install -g @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
-      - shell: bash
-        run: for i in 1 2 3 4 5; do npx vitest run test/integration/safety.test.ts -t "asks before a command|does not run what a repository|counts tokens" --testTimeout 90000 || true; done
+      - run: |
+          for ($i = 0; $i -lt 5; $i++) { pnpm exec vitest run test/integration/safety.test.ts -t "asks before a command|does not run what a repository|counts tokens" --testTimeout 90000 }
+          exit 0
