@@ -13,7 +13,7 @@ api.script = (b: any) => (JSON.stringify(b.messages).includes('tool_result') ? {
 const { id } = await m.create({ repo: w.repo, prompt: 'go', agent: 'claude', approvals: 'ask', setup: { copy: [], command: '' }, kit: [], remember: {} })
 const s = () => m.store.sessions.get(id)!; setInterval(() => { for (const a of s()?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
 const l = () => (m as any).live.get(id), t0 = Date.now()
-for (let i = 0; i < 9; i++) {
+for (let i = 0; i < 7; i++) {
   await new Promise((r) => setTimeout(r, 1500)); const list = await all(), t = l().pid ? tree(list, l().pid) : []
   console.log(`\n== ${((Date.now() - t0) / 1000).toFixed(1)}s results ${JSON.stringify(s().agents[0]!.items.map((x) => [x.verb, x.res]))} shown ${JSON.stringify(m.procs().map((p) => p.command.slice(0, 60)))} marks ${l().marks.map((k: any) => k.pid)} tree ${t.map((p) => p.pid)}`)
   for (const p of list) if (/71000|usr\\bin/.test(p.args) && !/claude\.exe/.test(p.args)) console.log(' ', p.pid, p.ppid, p.args.slice(0, 60), '…', p.args.slice(-60))
