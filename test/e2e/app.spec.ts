@@ -93,7 +93,7 @@ test('keyboard, narrow windows and speed with ten running sessions', async () =>
   await p.getByRole('button', { name: /Session number 3/ }).click(); await expect(p.getByRole('heading', { level: 2, name: 'Session number 3' })).toBeVisible()
   const times: number[] = await p.evaluate(async () => {
     const out: number[] = [], rows = [...document.querySelectorAll<HTMLElement>('.session')], frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)))
-    for (const row of rows) { const name = row.querySelector('.name')!.textContent!, t = performance.now(); row.click(); while (document.querySelector('header h2')?.textContent !== name) await frame(); await frame(); out.push(performance.now() - t) }
+    for (const row of [...rows, ...rows]) { const name = row.querySelector('.name')!.textContent!, t = performance.now(); row.click(); while (document.querySelector('header h2')?.textContent !== name) await frame(); await frame(); out.push(performance.now() - t) }
     return out
   })
   const typing: number[] = await p.evaluate(async () => {
