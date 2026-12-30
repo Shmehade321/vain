@@ -107,7 +107,7 @@ describe('real Claude Code', () => {
 
   it('shows and ends a program that cut itself loose from its command', async () => {
     const id = await begin((b) => results(b) ? { text: 'x', wait: 20_000 } : { tools: [sh('(sleep 71 &) ; sleep 3')] }, { approvals: 'ask' }); const stop = approve(id), left = async () => (await all()).filter((p) => /^\S*.*sleep(\.exe"?)? +71/.test(p.args))
-    await until(() => results(api.reqs.at(-1)) > 0, 'the command to end'); await nap(process.platform === 'win32' ? 4000 : 1500); expect(m.procs().map((p) => p.command)).toEqual(['sleep 71']); await m.stopAgent(id, 'main'); stop(); await nap(500); expect(await left()).toEqual([])
+    await until(() => api.reqs.some((b) => results(b) > 0), 'the command to end'); await nap(process.platform === 'win32' ? 4000 : 1500); expect(m.procs().map((p) => p.command)).toEqual(['sleep 71']); await m.stopAgent(id, 'main'); stop(); await nap(500); expect(await left()).toEqual([])
   })
 
   it('loads only the chosen skills and servers', async () => {

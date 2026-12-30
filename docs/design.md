@@ -81,7 +81,7 @@ Out of memory is claimed only with evidence (a heap error, or a kill while free 
 
 **Repository settings.** A repository can bring settings that run programs or let commands through: Claude Code hooks, environment, plugins, skills with their own permissions, and anything in `.codex`. Vain lists them before the session starts and leaves them out until the person allows them. The answer covers exactly what was listed, so a change asks again. Without them, Claude Code still gets the written instructions in `CLAUDE.md`.
 
-**Pause and Stop.** *Pause all* also holds agents that would wake later, until *Continue*. *Stop* also covers the setup command and a start that is under way. If the system cannot list its programs, vain ends the agent itself and says that something may still run.
+**Pause and Stop.** *Pause all* also holds agents that would wake later, until *Continue*. *Stop* also covers the setup command and a start that is under way. It ends everything the agent started, also programs that cut themselves loose. On Windows, Git Bash hides the parent of what it starts, so vain asks Git Bash. If the system cannot list its programs, vain ends the agent itself and says that something may still run.
 
 **Undo** works on a held or finished agent and restores the files its *file tools* edited. Agents share a worktree, so vain compares hashes from before and after each edit. A file is left alone, and named, if anything else changed it after that agent's first edit. Changes made by shell commands are not attributed and not undone. A snapshot is taken first and stays in Git until the session is archived.
 
