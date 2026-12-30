@@ -8,7 +8,7 @@ import { addressFile, connect } from '../../src/app/client.ts'
 import { unwrap } from '../../src/service/agents/codex.ts'
 import { claudeCatalog, front, hide } from '../../src/service/catalog.ts'
 import { direct, older, tidy, which } from '../../src/service/find.ts'
-import { all, end, endTree, label, parsePs, parseWindows, tree } from '../../src/service/procs.ts'
+import { adopt, all, end, endTree, label, parseMsys, parsePs, parseWindows, tree } from '../../src/service/procs.ts'
 import { type Handlers, Server } from '../../src/service/server.ts'
 import { copyFiles } from '../../src/service/setup.ts'
 import { own } from '../../src/service/paths.ts'
@@ -33,6 +33,11 @@ describe('processes', () => {
   it('does not take an older program for a child when Windows reuses an id', () => {
     const p = (pid: number, ppid: number, at: number) => ({ pid, ppid, at, args: 'x', cpu: 0, memory: 0, start: String(at) })
     expect(tree([p(10, 1, 500), p(11, 10, 600), p(12, 10, 100), p(13, 12, 700)], 10).map((x) => x.pid)).toEqual([10, 11])
+  })
+  it('finds the parent of a program Git Bash started', () => {
+    const p = (pid: number, ppid: number) => ({ pid, ppid, at: pid, args: 'x', cpu: 0, memory: 0, start: '1' })
+    const rows = parseMsys('      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n     1201       1    1201       1600  ?         197609 08:15:27 /usr/bin/bash\n     1210    1201    1201       7232  ?         197609 08:15:27 /usr/bin/sleep\nS    1211       1    1201       7300  ?         197609 08:15:27 /usr/bin/sleep\n')
+    expect(rows).toHaveLength(3); expect(tree(adopt([p(1500, 1), p(1600, 1500), p(7232, 4148), p(7300, 9999), p(8000, 9998)], rows), 1500).map((x) => x.pid)).toEqual([1500, 1600, 7232, 7300])
   })
   it('names Windows programs without their folders', () => {
     const p = (pid: number, args: string) => ({ pid, ppid: pid - 1, args, cpu: 0, memory: 0, start: '1' }), sh = '"C:\\Program Files\\Git\\bin\\bash.exe" -c "npm run dev"'

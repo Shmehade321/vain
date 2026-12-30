@@ -21,9 +21,30 @@ export function parseWindows(json: string): P[] {
 }
 const PSH = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,@{n='CreationDate';e={$_.CreationDate.ToFileTimeUtc().ToString()}},CommandLine,Name | ConvertTo-Json -Compress"
 
+/** Reads what `ps.exe -e` of Git Bash prints: its own ids, and the Windows id of each program. */
+export function parseMsys(text: string): { pid: number; ppid: number; pgid: number; win: number }[] {
+  return text.split('\n').flatMap((l) => { const m = /^\s*[A-Z]?\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s/.exec(l); return m ? [{ pid: +m[1]!, ppid: +m[2]!, pgid: +m[3]!, win: +m[4]! }] : [] })
+}
+/** Git Bash starts its programs in two steps, so Windows no longer knows their parent. Git Bash itself still does. */
+export function adopt(list: P[], rows: ReturnType<typeof parseMsys>): P[] {
+  const byWin = new Map(rows.map((r) => [r.win, r])), byPid = new Map(rows.map((r) => [r.pid, r])), here = new Map(list.map((p) => [p.pid, p]))
+  return list.map((p) => {
+    const r = byWin.get(p.pid), up = here.get(p.ppid)
+    if (!r || (up && !(p.at && up.at && p.at < up.at))) return p
+    const to = [byPid.get(r.ppid), byPid.get(r.pgid)].find((x) => x && x.win !== p.pid && here.has(x.win))
+    return to ? { ...p, ppid: to.win } : p
+  })
+}
+async function windows(): Promise<P[]> {
+  const list = parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: 15_000 })).out)
+  const from = new Set(list.map((p) => /^"?([^"]*\\usr\\bin)\\[^\\"]+\.exe/i.exec(p.args)?.[1]).filter((d): d is string => !!d).map((d) => d.replace(/\\bin\\\.\.\\/i, '\\')))
+  const rows = await Promise.all([...from].map((d) => run(`${d}\\ps.exe`, ['-e'], { timeout: 5_000 }).then((r) => parseMsys(r.out), () => [])))
+  return rows.length ? adopt(list, rows.flat()) : list
+}
+
 /** Every process on the computer. Throws when the system does not answer, because "none" is never true. */
 export async function all(): Promise<P[]> {
-  const list = process.platform === 'win32' ? parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: 15_000 })).out)
+  const list = process.platform === 'win32' ? await windows()
     : parsePs((await run('ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,lstart=,command='], { timeout: 10_000, env: { ...process.env, LC_ALL: 'C', COLUMNS: '4000' } })).out)
   if (!list.length) throw new Error('The list of running programs is empty')
   return list

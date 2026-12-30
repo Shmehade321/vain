@@ -651,10 +651,14 @@ export class Manager {
 
   private watch(l: Live, list: P[]) {
     const now = Date.now(), root = l.run ? l.pid : l.setup, t = root ? tree(list, root) : []
-    if (t.length) l.marks = t.map(({ pid, start }) => ({ pid, start }))
+    // A program that cut itself loose from the agent is still the agent's. Keep showing it, and end it with the rest.
+    const loose = list.filter((p) => !t.includes(p) && l.marks.some((k) => k.pid === p.pid && k.start === p.start))
+    if (t.length) l.marks = [...t, ...loose].map(({ pid, start }) => ({ pid, start }))
     const pids = new Map<string, number>(), procs: Proc[] = [], taken = new Set<string>()
     const servers = this.store.sessions.get(l.id)?.kit.filter((k) => k.kind === 'mcp' && k.on) ?? []
-    for (const c of t.filter((p) => p.ppid === root)) {
+    for (const c of [...t.filter((p) => p.ppid === root), ...(t.length ? loose.filter((p) => !loose.some((q) => q.pid === p.ppid)) : [])]) {
+      // Windows runs one of these for every console program.
+      if (/\bconhost\.exe\b/i.test(c.args)) continue
       if (!l.born.has(c.pid)) l.born.set(c.pid, now)
       const sub = tree(list, c.pid), args = squash(hide(sub.map((p) => p.args).join(' ')))
       const b = [...l.bg.values()].find((x) => x.state === 'running' && !taken.has(x.id) && x.command && args.includes(squash(hide(x.command))))
@@ -666,7 +670,7 @@ export class Manager {
       pids.set(id, c.pid)
       procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: server ? 'server' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
     }
-    for (const pid of l.born.keys()) if (!t.some((p) => p.pid === pid)) l.born.delete(pid)
+    for (const pid of l.born.keys()) if (![...t, ...loose].some((p) => p.pid === pid)) l.born.delete(pid)
     // Background commands that have ended stay on the list, so a person can see how they went.
     for (const b of l.bg.values()) if (!taken.has(b.id) && b.command) {
       if (b.state === 'running' && now - b.since > 4_000) { b.state = 'exited'; b.until = now }

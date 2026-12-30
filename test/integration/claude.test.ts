@@ -105,6 +105,11 @@ describe('real Claude Code', () => {
     api.script = (b) => ({ text: JSON.stringify(b).includes('REMEMBERED') ? 'I remember' : 'I forgot' }); await m.resolve(id, 'main', 'resume'); await finished(id); stop(); expect(main(id).items.at(-1)!.text).toBe('I remember')
   })
 
+  it('shows and ends a program that cut itself loose from its command', async () => {
+    const id = await begin((b) => results(b) ? { text: 'x', wait: 20_000 } : { tools: [sh('(sleep 71 &) ; sleep 3')] }, { approvals: 'ask' }); const stop = approve(id), left = async () => (await all()).filter((p) => /^\S*.*sleep(\.exe"?)? +71/.test(p.args))
+    await until(() => results(api.reqs.at(-1)) > 0, 'the command to end'); await nap(process.platform === 'win32' ? 4000 : 1500); expect(m.procs().map((p) => p.command)).toEqual(['sleep 71']); await m.stopAgent(id, 'main'); stop(); await nap(500); expect(await left()).toEqual([])
+  })
+
   it('loads only the chosen skills and servers', async () => {
     for (const n of ['deploy', 'write-docs']) { fs.mkdirSync(path.join(w.home, '.claude/skills', n), { recursive: true }); fs.writeFileSync(path.join(w.home, '.claude/skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: SKILLTEXT-${n}\n---\nbody`) }
     fs.writeFileSync(path.join(w.home, '.claude.json'), JSON.stringify({ mcpServers: { slow: { command: 'cat' } } }))
