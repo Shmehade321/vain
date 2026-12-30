@@ -1,0 +1,37 @@
+import type { KitItem } from './events.ts'
+
+/** Words that suggest a well-known server or skill even when its description does not say so. */
+const HINTS: [RegExp, string[]][] = [
+  [/playwright|puppeteer|cypress|browser|chrome/i, ['e2e', 'flaky', 'browser', 'screenshot', 'checkout', 'page', 'click', 'spec', 'test']],
+  [/postgres|mysql|sqlite|supabase|database|\bdb\b|prisma/i, ['database', 'sql', 'schema', 'migration', 'column', 'table', 'query', 'index']],
+  [/figma|sketch/i, ['figma', 'design', 'mockup', 'pixel']],
+  [/github|gitlab/i, ['issue', 'pull', 'pr', 'review', 'release', 'workflow']],
+  [/sentry|datadog|bugsnag/i, ['crash', 'exception', 'error', 'outage', 'trace', 'incident']],
+  [/linear|jira/i, ['ticket', 'issue', 'sprint', 'backlog']],
+  [/release|deploy|publish/i, ['release', 'deploy', 'publish', 'ship', 'version']],
+  [/docs?\b|context7/i, ['docs', 'documentation', 'readme']],
+]
+const STOP = new Set('the and for with from that this into when then than them they have has had are was were will would should could use uses used using user users make makes made add adds added new all any not but can you your our its it a an of to in on at by or is be do does fix fixes update change changes code file files work works need needs want please also only just more some each every tool tools skill skills task tasks run runs help helps create creates write writes read reads about like get gets set sets server project'.split(' '))
+
+export const stem = (w: string) => { const x = w.toLowerCase(); if (x.length > 5 && x.endsWith('ing')) return x.slice(0, -3); if (x.length > 4 && x.endsWith('ies')) return x.slice(0, -3) + 'y'; if (x.length > 4 && /(ches|shes|xes|sses)$/.test(x)) return x.slice(0, -2); if (x.length > 3 && x.endsWith('s') && !x.endsWith('ss')) return x.slice(0, -1); return x }
+const words = (t: string) => (t.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 1 && !STOP.has(w.toLowerCase()))
+
+export type Choice = Omit<KitItem, 'on' | 'why'>
+
+/** Chooses what to load from the words of the task. Pure and instant: it runs on every key press. */
+export function pick(task: string, kit: Choice[], remembered: Record<string, boolean> = {}, now: Record<string, boolean> = {}, enabled = true): KitItem[] {
+  const said = new Map(words(task).map((w) => [stem(w), w]))
+  return kit.map((k) => {
+    if (now[k.id] !== undefined) return { ...k, on: now[k.id]!, why: 'Your choice' }
+    if (remembered[k.id] !== undefined) return { ...k, on: remembered[k.id]!, why: remembered[k.id] ? 'You turned it on here before' : 'You turned it off here before' }
+    if (!enabled) return { ...k, on: true, why: 'Choosing tools is off in Settings' }
+    const hit = (list: string[]) => list.map((w) => said.get(stem(w))).filter((w): w is string => !!w)
+    const name = hit(words(k.name.replace(/([a-z])([A-Z])/g, '$1 $2')))
+    const hint = hit(HINTS.filter(([re]) => re.test(k.name)).flatMap(([, w]) => w))
+    const first = name[0] ?? hint[0]
+    if (first) return { ...k, on: true, why: `You wrote “${first}”` }
+    const desc = [...new Set(hit(words(k.desc)))]
+    if (desc.length >= 2) return { ...k, on: true, why: `You wrote “${desc[0]}” and “${desc[1]}”` }
+    return { ...k, on: false, why: 'Left out: nothing in the task mentions it' }
+  })
+}

@@ -1,0 +1,118 @@
+/// Shortens long command output for a coding agent: keeps the start, the end, and every line that
+/// reports a problem with the lines around it. Reads stdin, writes stdout. No files, no network.
+/// `src/service/trim.ts` holds the same rules for systems Blood does not support well yet;
+/// `cases.json` keeps the two in step.
+namespace vain_trim
+
+const HEAD: u64 = 20
+const TAIL: u64 = 40
+const AROUND: u64 = 2
+const MAX_MATCHES: u64 = 120
+const WIDE: u64 = 2_000
+const EDGE: u64 = 1_000
+
+/// Where a line starts and ends in the source, without its newline.
+@derive(Copy)
+priv struct Line {
+    from: u64
+    to: u64
+}
+
+priv fn split(src: [u8]) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let n = src.len()
+    let at: u64 = 0
+    while at < n {
+        let nl = std.bytes.find_byte(src, at, n, '\n')
+        lines.push(Line { from: at, to: nl })
+        at = nl + 1
+    }
+    lines
+}
+
+priv fn lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+}
+
+/// True when `sign`, already lower case, appears at `at`.
+priv fn matches_at(line: [u8], at: u64, sign: str) -> bool {
+    if at + sign.len() > line.len() { return false }
+    for k in 0..sign.len() {
+        if lower(line[at + k]) != sign.byte(k) { return false }
+    }
+    true
+}
+
+priv fn reports_problem(line: [u8]) -> bool {
+    for i in 0..line.len() {
+        let c = lower(line[i])
+        let hit = if c == 'e' {
+            matches_at(line, i, "error") || matches_at(line, i, "exception")
+        } else if c == 'f' {
+            matches_at(line, i, "fail") || matches_at(line, i, "fatal")
+        } else if c == 'p' {
+            matches_at(line, i, "panic")
+        } else if c == 't' {
+            matches_at(line, i, "traceback")
+        } else if c == 'w' {
+            matches_at(line, i, "warning:")
+        } else {
+            matches_at(line, i, "✗")
+        }
+        if hit { return true }
+    }
+    false
+}
+
+priv fn is_middle(b: u8) -> bool { b >= 128 && b < 192 }
+
+priv fn push_line(line: [u8], mut out: std.bytes.Bytes) {
+    let n = line.len()
+    if n <= WIDE {
+        out.push_bytes(line)
+    } else {
+        let a: u64 = EDGE
+        while a > 0 && is_middle(line[a]) { a -= 1 }
+        let z: u64 = n - EDGE
+        while z < n && is_middle(line[z]) { z += 1 }
+        out.push_bytes(line[0..a])
+        out.push_str("[... ")
+        out.push_u64(z - a)
+        out.push_str(" bytes left out ...]")
+        out.push_bytes(line[z..n])
+    }
+    out.push_byte('\n')
+}
+
+pub fn trim(src: [u8], mut out: std.bytes.Bytes) {
+    let lines = split(src)
+    let n = lines.len()
+    let keep = Vec.filled(n, false)
+    let found: u64 = 0
+    for i in 0..n {
+        if i < HEAD || i + TAIL >= n { keep[i] = true }
+        if found < MAX_MATCHES && reports_problem(src[lines[i].from..lines[i].to]) {
+            found += 1
+            let first = if i > AROUND { i - AROUND } else { 0 }
+            for k in first..std.num.min(n, i + AROUND + 1) { keep[k] = true }
+        }
+    }
+    let i: u64 = 0
+    while i < n {
+        if keep[i] {
+            push_line(src[lines[i].from..lines[i].to], mut out)
+            i += 1
+        } else {
+            let from = i
+            while i < n && !keep[i] { i += 1 }
+            out.push_str("[... ")
+            out.push_u64(i - from)
+            out.push_str(" lines left out ...]\n")
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.filter { s, mut o => trim(s, mut o) }?
+    0
+}

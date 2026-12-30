@@ -1,0 +1,28 @@
+namespace vain_trim
+
+priv fn lines(n: u64, special: u64, text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..n {
+        if i == special { out.push_str(text) } else { out.push_str("line "); out.push_u64(i) }
+        out.push_byte('\n')
+    }
+    out.to_str() catch { _ => "" }
+}
+
+priv fn trimmed(s: str) -> str fails { std.Malformed } {
+    std.bytes.filter_str(s) { b, mut o => trim(b, mut o) }?
+}
+
+test "short input is unchanged" { assert trimmed("a\nb\n")? == "a\nb\n" }
+
+test "the middle is replaced by a count" {
+    let t = trimmed(lines(100, 999, ""))?
+    assert t.contains("line 19\n[... 40 lines left out ...]\nline 60\n")
+}
+
+test "a problem keeps the lines around it" {
+    let t = trimmed(lines(200, 100, "TypeError: nope"))?
+    assert t.contains("line 98\nline 99\nTypeError: nope\nline 101\nline 102\n[...")
+}
+
+test "empty input gives empty output" { assert trimmed("")? == "" }
