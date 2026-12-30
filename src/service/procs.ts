@@ -70,6 +70,14 @@ export function tree(list: P[], root: number): P[] {
   return out
 }
 
+/** What the given programs started and still runs, also when they themselves have ended. Only Windows keeps that link. */
+export function born(known: P[], list: P[]): P[] {
+  const by = new Map(list.map((p) => [p.pid, p])), was = new Set(known.map((p) => `${p.pid} ${p.start}`))
+  const roots = known.filter((p) => { const x = by.get(p.pid); return !x || x.start === p.start })
+  const both = [...list, ...roots.filter((p) => !by.has(p.pid))]
+  return [...new Set(roots.flatMap((p) => tree(both, p.pid)))].filter((p) => by.get(p.pid) === p && !was.has(`${p.pid} ${p.start}`))
+}
+
 const asked = new Map<string, string | undefined>()
 /**
  * Programs whose parent has ended, with the `VAIN_RUN` they inherited from the agent that started them. macOS and
@@ -107,11 +115,16 @@ export async function end(marks: Mark[], list?: P[]): Promise<number> {
  */
 export async function endTree(pid: number): Promise<boolean> {
   try {
-    const list = await all(), t = tree(list, pid)
-    await end(t, list)
-    // Something may have started while the list was read.
-    const again = await all()
-    await end(t.flatMap((p) => tree(again.filter((x) => x.pid !== p.pid || x.start === p.start), p.pid)), again)
+    let list = await all()
+    const known = tree(list, pid)
+    await end(known, list)
+    // Something may have started while the list was read, which takes seconds on Windows.
+    for (let i = 0; i < 4; i++) {
+      list = await all()
+      const more = born(known, list)
+      if (!more.length) break
+      await end(more, list); known.push(...more)
+    }
     return true
   } catch (e) {
     console.error('listing processes failed', e)

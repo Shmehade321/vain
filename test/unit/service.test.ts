@@ -8,7 +8,7 @@ import { addressFile, connect } from '../../src/app/client.ts'
 import { unwrap } from '../../src/service/agents/codex.ts'
 import { claudeCatalog, front, hide } from '../../src/service/catalog.ts'
 import { direct, older, tidy, which } from '../../src/service/find.ts'
-import { adopt, all, end, endTree, label, parseMsys, parsePs, parseWindows, tree, COLD } from '../../src/service/procs.ts'
+import { adopt, all, born, end, endTree, label, parseMsys, parsePs, parseWindows, tree, COLD } from '../../src/service/procs.ts'
 import { type Handlers, Server } from '../../src/service/server.ts'
 import { copyFiles } from '../../src/service/setup.ts'
 import { own } from '../../src/service/paths.ts'
@@ -48,6 +48,20 @@ describe('processes', () => {
     expect(label([p(1, '/bin/sh -c x'), p(2, '/usr/local/bin/node a.js')])).toBe('/usr/local/bin/node a.js')
   })
   it('lists the programs of this computer, quickly after the first time', async () => { for (const limit of [COLD, undefined]) expect((await all(limit)).find((p) => p.pid === process.pid)).toBeTruthy() }, 90_000)
+  it('finds what a program started just before it was ended', () => {
+    const p = (pid: number, ppid: number, at: number) => ({ pid, ppid, at, start: String(at), cpu: 0, memory: 0, args: 'x' })
+    const known = [p(10, 1, 100), p(11, 10, 110)]
+    expect(born(known, [p(1, 0, 1), p(12, 11, 120), p(13, 12, 130)]).map((x) => x.pid)).toEqual([12, 13])
+    expect(born(known, [p(11, 10, 110), p(12, 11, 120)]).map((x) => x.pid)).toEqual([12])
+    // The id belongs to another program now, or the child is older than the program: not ours.
+    expect(born(known, [p(11, 1, 500), p(12, 11, 510), p(14, 10, 50)])).toEqual([])
+  })
+  it.runIf(process.platform === 'win32')('ends a program that keeps starting others', async () => {
+    const code = "setInterval(()=>require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},83000)'],{stdio:'ignore'}),250)"
+    await all(COLD); const c = spawn(process.execPath, ['-e', code], { stdio: 'ignore' }), left = async () => (await all()).filter((p) => /-e "?setTimeout\(\(\)=>\{\},83000\)/.test(p.args))
+    await new Promise((r) => setTimeout(r, 1500)); expect((await left()).length).toBeGreaterThan(0)
+    await endTree(c.pid!); const l = await left(); await end(l); expect(l.map((p) => p.args)).toEqual([])
+  }, 120_000)
   it.skipIf(process.platform === 'win32')('ends the program itself even when the system lists nothing', async () => {
     put('bin/ps', '#!/bin/sh\nexit 0\n'); fs.chmodSync(path.join(dir, 'bin/ps'), 0o755); const old = process.env.PATH, c = spawn('/bin/sleep', ['79'], { stdio: 'ignore' }), gone = new Promise((r) => c.on('exit', r))
     process.env.PATH = `${dir}/bin:${old}`; try { await expect(all()).rejects.toThrow('empty'); expect(await endTree(c.pid!)).toBe(false) } finally { process.env.PATH = old }
