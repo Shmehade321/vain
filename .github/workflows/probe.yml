@@ -1,0 +1,15 @@
+name: Probe
+on: { push: { paths: [.github/workflows/probe.yml, scripts/probe.mts] } }
+permissions: { contents: read }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - run: node --import tsx scripts/probe.mts
