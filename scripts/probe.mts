@@ -13,7 +13,7 @@ for (const cmd of ['sleep 60', 'echo a; sleep 61; echo b', 'node -e "setTimeout(
   api.script = (b: any) => (JSON.stringify(b.messages).includes('tool_result') ? { text: 'x' } : { tools: [sh(cmd)] })
   const { id } = await m.create({ repo: w.repo, prompt: 'go', agent: 'claude', approvals: 'ask', setup: { copy: [], command: '' }, kit: [], remember: {} })
   const s = () => m.store.sessions.get(id)!
-  const a = await until(() => s().asks[0], 'ask'); m.answer(id, a.id, 'allow'); await new Promise((r) => setTimeout(r, 5000))
+  for (let i = 0; i < 80; i++) { for (const a of s().asks) m.answer(id, a.id, 'allow'); await new Promise((r) => setTimeout(r, 100)) }; console.log(JSON.stringify(s().agents[0].items.map((i) => [i.verb, i.text, i.res])))
   const list = await all(), pid = (m as any).live.get(id).pid
   console.log('\n===', cmd, 'agent', pid); console.log('tree', tree(list, pid).map((p) => p.pid).join(' ')); console.log('shown', JSON.stringify(m.procs().map((p) => [p.command, p.state, p.kind])))
   for (const p of list) if (/sleep|bash|claude|node|conhost/i.test(p.args)) console.log(p.pid, p.ppid, p.at, list.some((x) => x.pid === p.ppid) ? '' : 'ORPHAN', p.args.slice(0, 260))
