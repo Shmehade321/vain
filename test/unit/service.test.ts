@@ -8,7 +8,7 @@ import { addressFile, connect } from '../../src/app/client.ts'
 import { unwrap } from '../../src/service/agents/codex.ts'
 import { claudeCatalog, front, hide } from '../../src/service/catalog.ts'
 import { direct, older, tidy, which } from '../../src/service/find.ts'
-import { adopt, all, end, endTree, label, parseMsys, parsePs, parseWindows, tree } from '../../src/service/procs.ts'
+import { adopt, all, end, endTree, label, parseMsys, parsePs, parseWindows, tree, COLD } from '../../src/service/procs.ts'
 import { type Handlers, Server } from '../../src/service/server.ts'
 import { copyFiles } from '../../src/service/setup.ts'
 import { own } from '../../src/service/paths.ts'
@@ -47,7 +47,7 @@ describe('processes', () => {
     expect(label([p(1, sh), p(2, 'C:\\Program Files\\nodejs\\node.exe server.js --port 3000')])).toBe('node server.js --port 3000'); expect(label([p(1, sh)])).toBe('bash -c "npm run dev"')
     expect(label([p(1, '/bin/sh -c x'), p(2, '/usr/local/bin/node a.js')])).toBe('/usr/local/bin/node a.js')
   })
-  it('lists the programs of this computer', async () => { expect((await all()).find((p) => p.pid === process.pid)).toBeTruthy() }, 30_000)
+  it('lists the programs of this computer, quickly after the first time', async () => { for (const limit of [COLD, undefined]) expect((await all(limit)).find((p) => p.pid === process.pid)).toBeTruthy() }, 90_000)
   it.skipIf(process.platform === 'win32')('ends the program itself even when the system lists nothing', async () => {
     put('bin/ps', '#!/bin/sh\nexit 0\n'); fs.chmodSync(path.join(dir, 'bin/ps'), 0o755); const old = process.env.PATH, c = spawn('/bin/sleep', ['79'], { stdio: 'ignore' }), gone = new Promise((r) => c.on('exit', r))
     process.env.PATH = `${dir}/bin:${old}`; try { await expect(all()).rejects.toThrow('empty'); expect(await endTree(c.pid!)).toBe(false) } finally { process.env.PATH = old }

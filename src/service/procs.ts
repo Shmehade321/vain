@@ -41,16 +41,18 @@ export function adopt(list: P[], rows: ReturnType<typeof parseMsys>): P[] {
   }
   return list.map((p) => (to.has(p.pid) ? { ...p, ppid: to.get(p.pid)! } : p))
 }
-async function windows(): Promise<P[]> {
-  const list = parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: 15_000 })).out)
+async function windows(limit: number): Promise<P[]> {
+  const list = parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: limit })).out)
   const from = new Set(list.map((p) => /^"?([^"]*\\usr\\bin)\\[^\\"]+\.exe/i.exec(p.args)?.[1]).filter((d): d is string => !!d).map((d) => d.replace(/\\bin\\\.\.\\/i, '\\')))
   const rows = await Promise.all([...from].map((d) => run(`${d}\\ps.exe`, ['-e'], { timeout: 5_000 }).then((r) => parseMsys(r.out), () => [])))
   return rows.length ? adopt(list, rows.flat()) : list
 }
 
+/** The first list on Windows can take much longer than later ones, because PowerShell is not in memory yet. */
+export const COLD = 60_000
 /** Every process on the computer. Throws when the system does not answer, because "none" is never true. */
-export async function all(): Promise<P[]> {
-  const list = process.platform === 'win32' ? await windows()
+export async function all(limit = 15_000): Promise<P[]> {
+  const list = process.platform === 'win32' ? await windows(limit)
     : parsePs((await run('ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,lstart=,command='], { timeout: 10_000, env: { ...process.env, LC_ALL: 'C', COLUMNS: '4000' } })).out)
   if (!list.length) throw new Error('The list of running programs is empty')
   return list

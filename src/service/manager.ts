@@ -19,7 +19,7 @@ import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapsh
 import { handover } from './handover.ts'
 import { inside } from './paths.ts'
 import { brought, covers } from './trust.ts'
-import { all, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
+import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
 import type { Store } from './store.ts'
 
@@ -85,10 +85,10 @@ export class Manager {
     const old = this.store.readJson('running.json') as { marks?: Mark[] } | undefined
     if (old?.marks?.length) {
       try {
-        const list = await all(), now = new Map(list.map((p) => [p.pid, p.start]))
+        const list = await all(COLD), now = new Map(list.map((p) => [p.pid, p.start]))
         await end(old.marks.filter((m) => now.get(m.pid) === m.start).flatMap((m) => tree(list, m.pid)), list)
       } catch (e) { console.error('could not look for programs an earlier service left behind', e) }
-    }
+    } else if (process.platform === 'win32') void all(COLD).catch((e) => console.error('listing processes failed', e)) // Later lists, as for Stop, are fast then.
     this.store.writeJson('running.json', { marks: [] })
     this.store.load()
     for (const b of this.store.broken) {
