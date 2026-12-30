@@ -33,6 +33,8 @@ export type Code = 'ask' | 'stuck' | 'failed' | 'work' | 'paused' | 'ready' | 's
 
 export const NO_USAGE: Usage = { context: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
 
+const NOW: Record<string, string> = { Ran: 'Running', Read: 'Reading', Edited: 'Editing', Wrote: 'Writing', Opened: 'Opening', 'Searched for': 'Searching for', 'Searched the web for': 'Searching the web for', 'Started subagent': 'Starting subagent', 'Loaded skill': 'Loading skill', 'Set up with': 'Setting up with' }
+const doing = (i: { verb?: string; text: string }) => `${i.verb?.startsWith('Used ') ? `Using ${i.verb.slice(5)}` : (NOW[i.verb ?? ''] ?? i.verb)} ${i.text}`
 const live = (c: AgentCode) => c === 'work' || c === 'held' || c === 'paused'
 
 export function reduce(s: SessionState | undefined, e: VainEvent): SessionState {
@@ -52,7 +54,7 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
       agent(e.agent, (a) => ({ ...a, code: e.code, now: e.now ?? a.now, to: live(e.code) ? undefined : (a.to ?? e.t), stop: live(e.code) || e.code === 'done' ? (e.code === 'held' ? a.stop : undefined) : a.stop }))
       break
     case 'now': agent(e.agent, (a) => ({ ...a, now: e.now })); break
-    case 'item': agent(e.agent, (a) => ({ ...a, items: [...a.items, { ...e.item, t: e.t }], now: e.item.kind === 'tool' ? `${e.item.verb} ${e.item.text}` : a.now })); break
+    case 'item': agent(e.agent, (a) => ({ ...a, items: [...a.items, { ...e.item, t: e.t }], now: e.item.kind === 'tool' ? doing(e.item) : a.now })); break
     case 'itemDone': agent(e.agent, (a) => ({ ...a, items: a.items.map((i) => (i.id === e.id ? { ...i, end: e.t, ...e.patch } : i)) })); break
     case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window } })); break
     case 'snapshot': next.snapshot = { n: e.n, commit: e.commit, files: e.files, plus: e.plus, minus: e.minus }; next.committed = undefined; break

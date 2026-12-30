@@ -1,0 +1,78 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { AgentKind, Approvals } from '../shared/events.ts'
+import { plural, tokens } from '../shared/format.ts'
+import { type Choice, pick } from '../shared/picker.ts'
+import type { RepoInfo } from '../shared/protocol.ts'
+import { Button, Switch } from './bits.tsx'
+import { signIn } from './dock.tsx'
+import { AGENT, app, attempt, bridge, call, set } from './store.ts'
+
+const kept = { text: '' }
+const base = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
+export function NewSession() {
+  const [text, setText] = useState(kept.text), [folder, setFolder] = useState(app.settings.recents[0] ?? ''), [repo, setRepo] = useState<RepoInfo>(), [problem, setProblem] = useState<string>()
+  const [agent, setAgent] = useState<AgentKind>('claude'), [approvals, setApprovals] = useState<Approvals>('ask'), [model, setModel] = useState('')
+  const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false)
+  const touched = useRef(false)
+
+  useEffect(() => {
+    if (!folder) return
+    let on = true
+    setRepo(undefined); setProblem(undefined)
+    call('repo.check', { path: folder }).then((r) => {
+      if (!on) return
+      const p = app.settings.repos[r.root]
+      setRepo(r); setCommand(r.setup.command); setCopy(r.setup.copy)
+      if (!touched.current) setAgent(p?.agent ?? (app.agents.find((a) => a.kind === 'claude')?.found === false && app.agents.find((a) => a.kind === 'codex')?.found ? 'codex' : 'claude'))
+      setApprovals(p?.approvals ?? 'ask')
+    }, (e: Error) => on && setProblem(e.message))
+    return () => { on = false }
+  }, [folder])
+  useEffect(() => { if (repo) setModel(app.settings.repos[repo.root]?.model?.[agent] ?? '') }, [repo, agent])
+  useEffect(() => {
+    if (!repo) return
+    let on = true
+    setKit(undefined); setNow({})
+    call('catalog', { repo: repo.root, agent }).then((k) => on && setKit(k), () => on && setKit([]))
+    return () => { on = false }
+  }, [repo, agent])
+
+  const chosen = useMemo(() => pick(text, kit ?? [], repo ? app.settings.repos[repo.root]?.kit : {}, now, app.settings.savings.pick), [text, kit, now, repo, app.settings])
+  const sorted = useMemo(() => [...chosen].sort((a, b) => Number(b.on) - Number(a.on)), [chosen])
+  const out = chosen.filter((k) => !k.on).reduce((n, k) => n + (k.tokens ?? 0), 0), info = app.agents.find((a) => a.kind === agent)
+  const recents = [...new Set([folder, ...app.settings.recents].filter(Boolean))]
+  const noSandbox = agent === 'claude' && app.platform === 'win32'
+  const start = async () => {
+    if (!repo || !text.trim() || busy) return
+    setBusy(true)
+    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now }))
+    setBusy(false)
+    if (r) { kept.text = ''; set({ view: { at: 'session', id: r.id }, tab: 'Subagents' }) }
+  }
+  return <div class="page scroll"><div class="narrow">
+    <h2 class="big">What needs doing?</h2>
+    <textarea class="task" rows={4} autofocus aria-label="Task" placeholder="For example: fix the flaky checkout test, or add a column to the orders database" value={text} onInput={(e) => { kept.text = e.currentTarget.value; setText(kept.text) }} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void start() } }} />
+    <div class="line">
+      <div role="group" aria-label="Agent" class="pair">{(['claude', 'codex'] as const).map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}>{AGENT[k]}</Button>)}</div>
+      {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
+      <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) setFolder(p) }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
+      <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
+    </div>
+    {problem && <div class="card bad" role="alert"><p>{problem}</p></div>}
+    {info && !info.found && <div class="card need"><h3>Vain cannot find {AGENT[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
+    {info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
+    {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}</p>}
+    <section><div class="title"><h3>What it starts with</h3><span aria-live="polite">{kit === undefined ? (repo ? 'Looking for tools' : '') : kit.length ? `${chosen.filter((k) => k.on).length} of ${kit.length} loaded${out ? `, about ${tokens(out)} tokens left out` : ''}` : ''}</span></div>
+      <p class="hint">{kit?.length ? 'Vain picks from your words as you type. Any switch you flip is remembered for this folder.' : kit ? 'No extra tools or skills are installed for this agent. Its own file and command tools are always there.' : 'Choose a folder to see the tools and skills it can use.'}</p>
+      {sorted.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={<>{k.why}{k.kind === 'mcp' ? <span class="kind"> · Tool server</span> : null}</>} extra={k.tokens ? `about ${tokens(k.tokens)}` : ''} flip={() => setNow({ ...now, [k.id]: !k.on })} />)}
+    </section>
+    {repo && <details class="opts"><summary>Commands, setup and model</summary>
+      <fieldset><legend>When it wants to run a command</legend>
+        <label class="option"><input type="radio" name="ap" checked={approvals === 'ask' || noSandbox} onChange={() => setApprovals('ask')} /><span><b>Ask me first</b> <span class="hint">Edits inside its own copy go ahead. Your own agent rules still apply.</span></span></label>
+        <label class="option"><input type="radio" name="ap" disabled={noSandbox} checked={approvals === 'sandbox' && !noSandbox} onChange={() => setApprovals('sandbox')} /><span><b>Run in {AGENT[agent]}'s sandbox</b> <span class="hint">{noSandbox ? 'Claude Code has no sandbox on Windows.' : 'It asks only when the sandbox blocks something.'}</span></span></label></fieldset>
+      <label class="field"><span>Setup command</span><input type="text" value={command} placeholder="None" onInput={(e) => setCommand(e.currentTarget.value)} /><span class="hint">Runs once in the new copy, before the agent starts.</span></label>
+      {[...new Set([...repo.setup.copy, ...copy])].map((f) => <label class="option" key={f}><input type="checkbox" checked={copy.includes(f)} onChange={() => setCopy(copy.includes(f) ? copy.filter((x) => x !== f) : [...copy, f])} /><span>Copy <span class="mono">{f}</span> <span class="hint">Git ignores this file, so the copy would not have it.</span></span></label>)}
+      <label class="field"><span>Model</span><input type="text" value={model} placeholder={`${AGENT[agent]}'s own default`} onInput={(e) => setModel(e.currentTarget.value)} /></label>
+    </details>}
+  </div></div>
+}

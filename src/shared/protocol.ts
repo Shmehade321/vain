@@ -14,7 +14,7 @@ export interface NewSession { repo: string; prompt: string; agent: AgentKind; mo
 
 /** What the window can ask the service to do. */
 export interface Methods {
-  'state': (p: Record<string, never>) => { sessions: SessionState[]; procs: Proc[]; settings: Settings; agents: AgentInfo[]; limits: Limits[]; version: string }
+  'state': (p: Record<string, never>) => { sessions: SessionState[]; procs: Proc[]; settings: Settings; agents: AgentInfo[]; limits: Limits[]; version: string; platform: string }
   'repo.check': (p: { path: string }) => RepoInfo
   'catalog': (p: { repo: string; agent: AgentKind }) => Choice[]
   'session.create': (p: NewSession) => { id: string }
@@ -30,6 +30,8 @@ export interface Methods {
   'agent.stop': (p: { id: string; agent: string }) => null
   'agent.resolve': (p: { id: string; agent: string; action: string; text?: string }) => { restored?: string[]; left?: string[] }
   'ask.answer': (p: { id: string; ask: string; answer: 'allow' | 'always' | 'deny'; text?: string; answers?: Record<string, string> }) => null
+  /** What the agent received. Left out of `state` to keep it small. */
+  'item.detail': (p: { id: string; agent: string; item: string }) => { text: string }
   'item.output': (p: { id: string; item: string }) => { text: string }
   'proc.stop': (p: { id: string; proc: string }) => null
   'proc.log': (p: { id: string; proc: string }) => { text: string }

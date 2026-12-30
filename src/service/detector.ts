@@ -33,7 +33,7 @@ export class Detector {
     const t = this.at(agent), sig = sameCommand(command) + '\n' + signature(output)
     if (sig !== t.sig) { t.sig = sig; t.run = [] }
     t.failed.add(sameCommand(command))
-    t.run.push({ command, error: signature(output).split('\n').find((l) => BAD.test(l)) ?? signature(output).split('\n').at(-1) ?? '', after: t.edit })
+    t.run.push({ command, error: signature(output).split('\n').filter((l) => !/^exit code \d+$/i.test(l)).slice(0, 2).join(' · '), after: t.edit })
     t.edit = undefined
     return t.run.length >= this.loopCount ? t.run : null
   }

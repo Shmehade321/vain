@@ -52,7 +52,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const open = new Map<string, { agent: string; step: Step }>()
   const gates = new Map<string, { wait: Promise<void>; open: () => void }>(), notes = new Map<string, string[]>()
   const seen = new Set<string>(), totals = new Map<string, { input: number; cacheWrite: number; cacheRead: number; output: number }>()
-  const stopped = new Set<string>()
+  const stopped = new Set<string>(), told = new Set<string>()
   const contexts = new Map<string, number>()
   let window: number | undefined, stopping = false, ended = false, asked = false, waiting = true, child: ChildProcess | undefined, stderr = ''
   let first = true, blank: NodeJS.Timeout | undefined
@@ -235,7 +235,9 @@ export function startClaude(o: RunOptions, host: Host): Run {
         else if (m.subtype === 'task_started' && m.task_type === 'local_agent') {
           if (m.tool_use_id) byTool.set(m.tool_use_id, m.task_id)
           stopped.delete(m.task_id)
+          const fresh = !told.has(m.task_id); told.add(m.task_id)
           known(m.task_id, m.description, m.parent_task_id); busy(m.task_id)
+          if (fresh && m.prompt) host.item(m.task_id, { id: `task-${m.task_id}`, kind: 'user', text: plain(m.prompt), cat: 'chat', sent: estimate(m.prompt), end: Date.now() })
         } else if (m.subtype === 'task_notification') {
           if (names.has(m.task_id)) {
             working.delete(m.task_id); gates.get(m.task_id)?.open(); gates.delete(m.task_id)

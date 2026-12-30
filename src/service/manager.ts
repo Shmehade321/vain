@@ -138,7 +138,7 @@ export class Manager {
     const prompt = n.prompt.trim()
     if (!prompt) throw new UserError('Write what the agent should do first.', 'noprompt')
     const repo = await checkRepo(n.repo)
-    const id = randomBytes(5).toString('hex'), title = clip(oneLine(prompt.split('\n')[0]!, 200), 64)
+    const id = randomBytes(5).toString('hex'), title = short(oneLine(prompt.split('\n')[0]!, 200))
     const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '') || 'task'
     const branch = `vain/${slug}-${id.slice(0, 4)}`, dir = path.join(this.store.dir, 'worktrees', id, path.basename(repo.root).replace(/[^\w.-]/g, '-') || 'repo')
     await addWorktree(repo.root, dir, branch, repo.head)
@@ -487,6 +487,7 @@ export class Manager {
     await this.guard(id, () => this.start(id))
   }
 
+  detail(id: string, agent: string, item: string) { return { text: this.agent(id, agent).items.find((i) => i.id === item)?.detail ?? '' } }
   output(id: string, item: string) { this.state(id); try { return { text: this.store.readOutput(id, item) } } catch { throw new UserError('The complete output of this step is not stored.', 'nooutput') } }
   procLog(id: string, proc: string) {
     const b = this.live.get(id)?.bg.get(proc.replace(/^bg-/, ''))
@@ -538,7 +539,7 @@ export class Manager {
       if (!b && now - since < 1_500) continue
       if (b) taken.add(b.id)
       const id = b ? `bg-${b.id}` : `p-${c.pid}`, name = b?.command ?? label(sub)
-      const server = !b && servers.find((k) => squash(k.desc).length > 4 && squash(k.desc).includes(squash(name).slice(0, 60)))
+      const server = !b && servers.find((k) => squash(k.desc).length > 4 && args.includes(squash(k.desc.replace(/^[^:]*: /, ''))))
       pids.set(id, c.pid)
       procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: server ? 'server' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
     }
@@ -563,6 +564,8 @@ export class Manager {
 }
 interface Live { pidOf?: Map<string, number> }
 
+/** Cuts a title at a word. */
+const short = (t: string) => (t.length <= 60 ? t : `${t.slice(0, 60).replace(/[\s,.;:]+\S*$/, '')}…`)
 const squash = (t: string) => t.replace(/[\s'"\\]+/g, '')
 const tail = (t: string) => (t.length > STEP_LIMITS.detail ? `${t.slice(0, STEP_LIMITS.detail / 2)}\n[...]\n${t.slice(-STEP_LIMITS.detail / 2)}` : t)
 function summary(step: Step, ok: boolean, text: string): string | undefined {
