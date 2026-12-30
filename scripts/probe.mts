@@ -1,4 +1,4 @@
-// Temporary: how Git Bash's programs hang together on Windows.
+// Temporary. How Git Bash's programs hang together on Windows.
 import { inspect, loginEnv } from '../src/service/find.ts'
 import { Manager } from '../src/service/manager.ts'
 import { all, tree } from '../src/service/procs.ts'
