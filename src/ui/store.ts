@@ -47,7 +47,7 @@ export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> { 
 let seenSeq = new Map<string, number>()
 function push(p: Push) {
   if (p.push === 'event') {
-    if (!app.loaded) { waiting.push(p); return }
+    if (loading || !app.loaded) { waiting.push(p); return }
     const was = app.sessions.get(p.session)
     if (p.event.seq <= (seenSeq.get(p.session) ?? 0)) return
     seenSeq.set(p.session, p.event.seq)
@@ -65,21 +65,23 @@ const RANK = { needs: 0, working: 1, ready: 2 }
 export const shown = (m: Map<string, SessionState>) => ordered(m).map((s) => ({ s, code: sessionCode(s) })).sort((a, b) => RANK[group(a.code)] - RANK[group(b.code)])
 const first = (m: Map<string, SessionState>): View => { const s = shown(m)[0]; return s ? { at: 'session', id: s.s.id } : { at: 'new' } }
 
+/** Reads everything again. What is on screen stays until the answer is there, so nobody loses their place. */
 async function load() {
-  set({ loaded: false }); app.loaded = false; waiting = []
-  const r = await call('state', {})
+  const n = ++loads; loading = true; waiting = []
+  const r = await call('state', {}).catch((e: Error) => { if (n === loads) loading = false; throw e })
+  if (n !== loads) return // A newer read is on its way.
+  loading = false
   const sessions = new Map(r.sessions.map((s) => [s.id, s]))
   seenSeq = new Map(r.sessions.map((s) => [s.id, s.seq]))
   const keep = app.view.at === 'session' ? sessions.has(app.view.id) : app.view.at === 'settings' || started
-  app.loaded = true
   set({ sessions, procs: r.procs, settings: r.settings, agents: r.agents, limits: r.limits, platform: r.platform, loaded: true, view: keep ? app.view : first(sessions) })
   started = true
   const late = waiting; waiting = []; late.forEach(push)
 }
-let started = false
+let started = false, loading = false, loads = 0
 export function start() {
   bridge.onPush(push)
-  bridge.onLink((link) => { set({ link }); if (link.state === 'up' || (link.state === 'old' && !link.must)) load().catch((e: Error) => { if ((e as { code?: string }).code !== 'closed') set({ link: { state: 'failed', message: e.message } }) }) })
+  bridge.onLink((link) => { set({ link, ...(link.state === 'failed' || (link.state === 'old' && link.must) ? { loaded: false } : {}) }); if (link.state === 'up' || (link.state === 'old' && !link.must)) load().catch((e: Error) => { if ((e as { code?: string }).code !== 'closed') set({ loaded: false, link: { state: 'failed', message: e.message } }) }) })
   bridge.onCommand((c) => {
     if (c === 'new' || c === 'settings') return set({ view: { at: c } })
     const l = shown(app.sessions); if (!l.length) return

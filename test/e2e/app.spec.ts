@@ -107,7 +107,14 @@ test('keyboard, narrow windows and speed with ten running sessions', async () =>
   console.log(`switch ${mid(times).toFixed(0)} ms, typing ${mid(typing).toFixed(0)} ms, window ready ${ready.toFixed(0)} ms, whole start ${r.started} ms (first start with the service ${cold} ms)`)
   const slow = process.env.CI ? 4 : 1 // Shared build machines are slower than a person's computer.
   expect(mid(times)).toBeLessThan(100 * slow); expect(mid(typing)).toBeLessThan(50 * slow); expect(ready).toBeLessThan(1_500 * slow)
-  await size(1440, 900); await p.getByRole('button', { name: /Session number 3/ }).click(); const w = await walk(p); expect(w.hidden).toEqual([]); expect(w.stops).toBeGreaterThan(25)
+  await size(1440, 900); await p.getByRole('button', { name: /Session number 3/ }).click(); await expect(p.getByRole('heading', { level: 2, name: 'Session number 3' })).toBeVisible(); const w = await walk(p); expect(w.hidden).toEqual([]); expect(w.stops, w.path.join(' | ')).toBeGreaterThan(25)
+  // The window hears that it is connected again: what is on screen, and where the keyboard is, must stay.
+  const hear = (link: unknown) => r.app.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows()[0]!.webContents.send('link', l), link)
+  const hide = p.getByRole('button', { name: 'Hide timeline' }); await hide.focus()
+  await r.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!.webContents; w.send('link', { state: 'up' }); w.send('link', { state: 'up' }); const t = Date.now(); while (Date.now() - t < 400); }) // The answer takes a while, as on a busy computer.
+  await p.waitForTimeout(500); await expect(hide).toBeFocused()
+  await hear({ state: 'failed', message: 'No reason given.' }); await expect(p.getByRole('heading', { name: 'Vain could not start its background service' })).toBeVisible()
+  await hear({ state: 'up' }); await expect(p.getByRole('heading', { level: 2, name: 'Session number 3' })).toBeVisible()
   const lane = p.getByRole('group', { name: 'Steps of Main agent' }).getByRole('button'); await lane.last().focus(); await p.keyboard.press('ArrowLeft'); await expect(lane.nth(-2)).toBeFocused(); await p.keyboard.press('Enter'); await expect(p.locator('.step.open')).toHaveCount(1)
   for (const [a, b] of [[1000, 700], [640, 800], [420, 700]] as const) { await size(a, b); await p.waitForTimeout(300); expect(await sideways(p)).toBeLessThanOrEqual(0) }
 })

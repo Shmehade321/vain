@@ -21,14 +21,14 @@ export const faint = (p: Page): Promise<string[]> => p.evaluate(() => {
 export const unnamed = (p: Page): Promise<string[]> => p.evaluate(() => [...document.querySelectorAll<HTMLElement>('button, input, textarea, select, [tabindex="0"]')].filter((e) => e.checkVisibility() && !(e.getAttribute('aria-label') || e.textContent?.trim() || (e as HTMLInputElement).labels?.length)).map((e) => e.outerHTML.slice(0, 120)))
 export const sideways = (p: Page): Promise<number> => p.evaluate(() => document.documentElement.scrollWidth - innerWidth)
 /** Walks with Tab and reports stops without a visible focus ring. */
-export async function walk(p: Page, max = 80): Promise<{ stops: number; hidden: string[] }> {
-  const hidden: string[] = []; let stops = 0
+export async function walk(p: Page, max = 80): Promise<{ stops: number; hidden: string[]; path: string[] }> {
+  const hidden: string[] = [], path: string[] = []; let stops = 0
   await p.evaluate(() => (document.activeElement as HTMLElement)?.blur())
   for (let i = 0; i < max; i++) {
     await p.keyboard.press('Tab')
-    const r = await p.evaluate(() => { const e = document.activeElement as HTMLElement; if (!e || e === document.body) return null; const seen = (e as any).__seen; (e as any).__seen = true; const s = getComputedStyle(e), box = e.closest('.composer'); return { seen, ok: (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || (!!box && getComputedStyle(box).boxShadow !== 'none'), what: e.outerHTML.slice(0, 100) } })
-    if (!r || r.seen) break
+    const r = await p.evaluate(() => { const e = document.activeElement as HTMLElement; if (!e || e === document.body) return null; const seen = (e as any).__seen; (e as any).__seen = true; const s = getComputedStyle(e), box = e.closest('.composer'); return { seen, ok: (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || (!!box && getComputedStyle(box).boxShadow !== 'none'), what: e.outerHTML.slice(0, 100), name: e.getAttribute('aria-label') || e.innerText.slice(0, 40) } })
+    path.push(r ? `${r.seen ? 'again ' : ''}${r.name}` : 'nothing'); if (!r || r.seen) break
     stops++; if (!r.ok) hidden.push(r.what)
   }
-  return { stops, hidden }
+  return { stops, hidden, path }
 }
