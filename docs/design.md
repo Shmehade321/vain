@@ -1,0 +1,113 @@
+# Vain design
+
+Vain is a free, open-source desktop app for running several coding agents at once. It gives each agent only the context its task needs, pauses an agent that is going in circles, and says exactly what went wrong when one fails.
+
+It answers three complaints: wasted tokens, unexplained crashes and hangs, and slowness.
+
+**Success** means benchmark tasks pass at least as often as without vain, use at least 30% fewer cost-weighted tokens, and every stopped session shows a cause and a way to go on.
+
+**Not in the first version:** phone apps, a hosted service, team features, a code editor, agents other than Claude Code and Codex. Vain is a new codebase, not a fork.
+
+## What a person sees
+
+- **Sessions (left):** Needs you, Working, Ready to review. Each row has a state glyph, title, age, one line of status, the agent, and how many subagents and processes run. Agent sign-in and usage at the bottom.
+- **Timeline (top middle):** one lane per agent on a shared clock. Block height is tokens added (square-root scale), dashed outline is what was trimmed, red is a failure. Arrow keys move along a lane; Enter opens the step.
+- **Conversation (middle):** the selected agent's messages and steps. Approvals and stop notices dock above the message box while other agents keep working.
+- **Live activity (right):** Subagents, Processes, Context, Changes. Each number is a tab.
+- **New session:** task, folder, agent, how commands are approved, and the setup step. As you type, vain lists the skills and MCP servers it will load, why, and what they cost, with a switch for each.
+- **Settings:** agent sign-in and API keys, loop limit, token limit, each saving on or off.
+
+Rules: dark and light themes with text contrast of at least 4.5:1; every control works from the keyboard with a visible focus ring; state is never shown by color alone; nothing moves under reduced motion; no invented numbers. A figure vain estimates is marked "about", and one it does not know is left out.
+
+## Parts
+
+```
+Electron window (Preact) <-IPC-> Electron main <-local socket-> background service -> agent processes
+                                                                       |-> git worktrees
+                                                                       |-> trimmer (Blood)
+```
+
+- **Background service.** One Node process, started detached from the app with Electron's own Node. It owns sessions and agent processes, so closing or crashing the window stops nothing. It exits after 10 minutes only when no window is open and no session is working, held, paused, asking or running a background process.
+- **Socket.** A Unix socket or Windows named pipe with newline-delimited JSON. No network port. The address has a random part and lives with a secret in a file only the user can read; both sides prove they know the secret without sending it. Versions are exchanged first: a newer window offers to restart an older service and says how many agents that stops.
+- **Event log.** Every session is an append-only `events.jsonl`. State is `reduce(events)`, using the same code in the service and the window. A torn last line is dropped on load.
+- **Worktrees.** Each session works in its own git worktree on a `vain/...` branch, started from the current commit. Uncommitted changes in the main folder are not included, and the new-session view says so. A new worktree also lacks ignored files, so vain has a **setup step**, remembered per repo: files to copy (`.env*`, `.claude/settings.local.json`) and a command (suggested from the lockfile, such as `pnpm install`). A failing setup is its own stop cause.
+- **Snapshots.** After each step that changes files, vain writes a git commit object under `refs/vain/<session>/<n>`, using a temporary index so the person's index and branch are untouched. Files ignored by git, untracked files over 5 MB, and untracked files that look like secrets are not covered, and vain says so. Archive deletes the refs.
+
+## Agents
+
+**Claude Code** is the person's own unmodified install, driven through Anthropic's Agent SDK (`pathToClaudeCodeExecutable`). The SDK's bundled copy is never shipped.
+
+**Codex** is the person's own install, driven through `codex app-server`.
+
+**Sign-in** happens in the agent's own flow (`claude auth login`, Codex `account/login/start`). Vain never reads an agent's saved login. API keys are encrypted by Electron with the operating system's credential store. The window's main process sends a key to the service, which holds it in memory only and passes it only to the agent that needs it. Known key values are replaced with `[key]` before anything is stored or shown. An agent's own shell can still read its key; the README says so. If the service restarts with no window, a session that needs a key waits for the app to open.
+
+**Finding the programs.** Apps opened from the Dock or Start menu get a short PATH, so vain asks the login shell for the real one, resolves Windows `.cmd` shims, and lets the person set a path. Agents get a clean environment without `ELECTRON_*`. Settings shows the program, version and sign-in, and warns when an `ANTHROPIC_API_KEY` already set on the computer would be billed instead of a plan.
+
+**Approvals.** Edits inside the worktree are allowed. For commands the person chooses *Ask first* (default) or *Run in the agent's sandbox*. The person's own Claude Code and Codex rules still apply. A card shows the entire command and offers Allow once, Allow for this session, or Deny. Questions and plans from the agent get their own cards. A request vain does not understand is declined and shown, never left hanging.
+
+| Need | Claude Code | Codex |
+| --- | --- | --- |
+| Choose MCP servers | strict MCP config listing only the chosen servers | `mcp_servers.<name>.enabled=false` for the rest |
+| Choose skills | `skillOverrides: off` for the rest | `skills.config` with `enabled=false` for the rest |
+| Hold an agent | the after-tool hook waits, so no further model call is made; works per subagent | `turn/interrupt` on that agent's thread, and on every thread for Pause all |
+| Redirect | the hook returns the person's words as added context | new `turn/start` on that thread |
+| Message a working subagent | delivered by its next hook | `turn/steer` |
+| Message a finished subagent | sent through the main agent, and the box says so | new turn on its thread |
+| Trim output | after-tool hook replaces the output | `tool_output_token_limit` |
+| Background process logs | the output file named by the tool result | the command item's output |
+
+Two limits come from the agents. Claude Code lets a hook replace only the output of commands that succeed, so failed output is left at Claude Code's own cap. Codex ignores hooks an app supplies until the person trusts them, so vain uses Codex's own output limit there, and the trimmer serves Claude Code only. A subagent someone stopped cannot be resumed directly; vain offers to ask the main agent to restart it.
+
+A session is *Ready to review* only when the main agent has finished **and** no subagent is running.
+
+## Saving tokens
+
+| Saving | What vain does | Safeguard |
+| --- | --- | --- |
+| Choose context at the start | Matches the task's words to skill and server names and descriptions, plus what the person chose last time in that repo. No model call. | The list is shown first; anything can be switched on, also later |
+| Trim output | Over 8,000 characters, keeps the first and last lines and every error with the lines around it. Commands that print files or diffs (`cat`, `sed -n`, `git diff`, `git show`, ...) are never trimmed | The full output is saved where the agent may read it without asking; any trimmer fault passes the original through |
+| Stop wrong turns | Holds an agent when a command fails 3 times with the same error, before a file tool writes outside its worktree, or when it uses the token limit with no progress | Continue, Redirect or Undo |
+| Keep sessions short | Offers a fresh conversation with a short handover when context passes 60% of the model's window | The person edits and approves the handover |
+
+Shell commands are not contained by the outside-folder check; only the agent's sandbox does that. *Progress* is a file changing to content not seen before in the session, reading a file for the first time, or a command passing that last failed. *Cost-weighted tokens* are new input ×1, cache writes ×1.25, cache reads ×0.1, output ×5.
+
+**Release rule.** `bench/` holds 30 small coding tasks with hidden tests. Each can be run with no savings, all savings, or one saving at a time, three times each. Thirty tasks reveal large quality drops, not small ones. `pnpm release:check` refuses a public release while any saving that is on by default lacks a stored result showing at least as many passes. Preview builds are exempt and say "Not benchmarked yet" beside each saving.
+
+## Explaining failures
+
+Every stop has a named cause, a sentence, evidence, and at least one action: exited, out of memory, killed, signed out, usage limit, network lost, could not start, same failure repeated, write outside the folder, token limit, setup failed, vain restarted, unknown. When vain cannot tell, it says so and shows the last output. An agent with no activity for two minutes is marked quiet with the command it waits on; it is not stopped.
+
+Out of memory is claimed only with evidence (a heap error, or a kill while free memory was low). Otherwise it says the system killed it.
+
+**Undo** works on a held or finished agent and restores the files its *file tools* edited. Agents share a worktree, so vain compares hashes from before and after each edit. A file is left alone, and named, if anything else changed it after that agent's first edit. Changes made by shell commands are not attributed and not undone. A snapshot is taken first, so an undo can itself be undone.
+
+**After a service crash**, the new service first ends any agent processes the old one left behind (checking start times, so a reused process id is safe), because an orphan would otherwise lose its holds and keep editing. Sessions then show *Vain restarted*, with the subagents that were cut off, and Resume continues the main agent's own conversation. Messages are logged before they are sent, and one that never reached the agent is shown as unsent rather than sent twice.
+
+## Finishing a session
+
+Changes shows the diff against the starting commit. *Commit* commits the worktree to its branch, is unavailable while agents work, never waits on a hidden prompt, and then shows the branch name and the merge command to copy. *Archive* removes the worktree and keeps the branch; it refuses while there are uncommitted changes unless the person confirms. Vain never pushes or merges.
+
+## Speed targets
+
+Window usable within 1.5 s, switching sessions under 100 ms, typing unaffected by ten running sessions. The end-to-end test measures all three.
+
+## Platforms
+
+macOS and Windows, with Linux used for development and tests. The trimmer is written in Blood for Apple Silicon Macs and Linux x64. Windows and Intel Macs use a TypeScript version held to the same test cases, since Blood does not support them well yet. Installers are unsigned until the project has signing certificates.
+
+## Changed from the mockup
+
+- Failed command output shows no trimming for Claude Code, because it cannot be replaced.
+- *Healthy* and *nobody is reading it* are gone: vain knows only that a process is running, its load, and how long it has been idle.
+- *Resume with 2 test workers* becomes Resume plus a suggested message.
+- Token heights for single steps are estimates and say so. Plan usage appears only when the agent reports it. No daily cost for Codex keys.
+
+## Showing agent output safely
+
+Output is untrusted. It is rendered as text with a small Markdown subset built as elements, never as HTML. Links open only for http and https, after showing the full address. Terminal codes are stripped and hidden or right-to-left characters are made visible in commands. Fonts are bundled.
+
+## Open points
+
+- Confirm with Anthropic that driving a person's own signed-in Claude Code this way is allowed before a public release. Their SDK page asks apps to use API keys unless approved.
+- Blood is pre-alpha; vain pins 0.0.27.
+- Licence MIT. No usage tracking.
