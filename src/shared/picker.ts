@@ -24,6 +24,7 @@ export function pick(task: string, kit: Choice[], remembered: Record<string, boo
   return kit.map((k) => {
     if (now[k.id] !== undefined) return { ...k, on: now[k.id]!, why: 'Your choice' }
     if (remembered[k.id] !== undefined) return { ...k, on: remembered[k.id]!, why: remembered[k.id] ? 'You turned it on here before' : 'You turned it off here before' }
+    if (k.untrusted) return { ...k, on: false, why: 'Comes with this repository. Turn it on if you trust it' }
     if (!enabled) return { ...k, on: true, why: 'Choosing tools is off in Settings' }
     const hit = (list: string[]) => list.map((w) => said.get(stem(w))).filter((w): w is string => !!w)
     const name = hit(words(k.name.replace(/([a-z])([A-Z])/g, '$1 $2')))

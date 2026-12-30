@@ -1,4 +1,4 @@
-import type { AgentCode, Ask, Created, Item, KitItem, Stop, Usage, VainEvent } from './events.ts'
+import type { AgentCode, Ask, Created, Edit, Item, KitItem, Stop, Usage, VainEvent } from './events.ts'
 
 export interface AgentState {
   id: string
@@ -10,6 +10,7 @@ export interface AgentState {
   now: string
   items: Item[]
   usage: Usage
+  edits: Edit[]
   stop?: Stop
 }
 
@@ -37,15 +38,15 @@ const live = (c: AgentCode) => c === 'work' || c === 'held' || c === 'paused'
 export function reduce(s: SessionState | undefined, e: VainEvent): SessionState {
   if (e.type === 'created') {
     const { type: _t, seq, t, schema: _s, ...rest } = e
-    return { ...rest, seq, t0: t, last: t, agents: [{ id: 'main', name: 'Main agent', from: t, code: 'work', now: 'Starting', items: [], usage: NO_USAGE }], asks: [], snapshot: { n: 0, commit: rest.base, files: 0, plus: 0, minus: 0 }, handoverAt: 0, archived: false }
+    return { ...rest, seq, t0: t, last: t, agents: [{ id: 'main', name: 'Main agent', from: t, code: 'work', now: 'Starting', items: [], edits: [], usage: NO_USAGE }], asks: [], snapshot: { n: 0, commit: rest.base, files: 0, plus: 0, minus: 0 }, handoverAt: 0, archived: false }
   }
   if (!s) throw new Error('the first event must be "created"')
   const next: SessionState = { ...s, seq: e.seq, last: e.t }
   const agent = (id: string, f: (a: AgentState) => AgentState) => { next.agents = s.agents.map((a) => (a.id === id ? f(a) : a)) }
   switch (e.type) {
     case 'agent':
-      if (s.agents.some((a) => a.id === e.id)) agent(e.id, (a) => ({ ...a, code: 'work', to: undefined, stop: undefined }))
-      else next.agents = [...s.agents, { id: e.id, name: e.name, parent: e.parent, from: e.t, code: 'work', now: 'Starting', items: [], usage: NO_USAGE }]
+      if (s.agents.some((a) => a.id === e.id)) agent(e.id, (a) => ({ ...a, name: e.name, code: 'work', to: undefined, stop: undefined }))
+      else next.agents = [...s.agents, { id: e.id, name: e.name, parent: e.parent, from: e.t, code: 'work', now: 'Starting', items: [], edits: [], usage: NO_USAGE }]
       break
     case 'agentState':
       agent(e.agent, (a) => ({ ...a, code: e.code, now: e.now ?? a.now, to: live(e.code) ? undefined : (a.to ?? e.t), stop: live(e.code) || e.code === 'done' ? (e.code === 'held' ? a.stop : undefined) : a.stop }))
@@ -62,8 +63,11 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
       break
     case 'cleared': agent(e.agent, (a) => ({ ...a, stop: undefined, code: 'work', to: undefined, now: e.how })); break
     case 'native': next.native = e.id; break
+    case 'approvals': next.approvals = e.approvals; break
     case 'kit': next.kit = e.kit; break
     case 'handover': next.handoverAt = e.at; next.native = undefined; break
+    case 'edit': agent(e.agent, (a) => ({ ...a, edits: [...a.edits, e.edit] })); break
+    case 'undone': agent(e.agent, (a) => ({ ...a, edits: [] })); break
     case 'committed': next.committed = e.commit; break
     case 'archived': next.archived = true; break
   }

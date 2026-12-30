@@ -11,7 +11,7 @@ export type Cause =
   | 'exited' | 'memory' | 'killed' | 'signedout' | 'limit' | 'network' | 'start' | 'setup'
   | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unknown'
 
-export type StopAction = 'continue' | 'redirect' | 'undo' | 'resume' | 'signin' | 'settings' | 'retry-setup' | 'skip-setup'
+export type StopAction = 'continue' | 'redirect' | 'undo' | 'resume' | 'signin' | 'settings' | 'ask-first' | 'retry-setup' | 'skip-setup'
 
 export interface Stop {
   cause: Cause
@@ -32,7 +32,12 @@ export interface KitItem {
   why: string
   /** Estimated tokens it adds up front. Missing when vain does not know. */
   tokens?: number
+  /** Comes from the repository and was never approved, so vain does not turn it on by itself. */
+  untrusted?: boolean
 }
+
+/** One file change by an agent's own file tool, as Git object ids. Null means the file did not exist. */
+export interface Edit { path: string; before: string | null; after: string | null }
 
 export interface Usage { context: number; window?: number; input: number; cacheWrite: number; cacheRead: number; output: number; cost?: number }
 
@@ -104,8 +109,11 @@ export type Body =
   | { type: 'stop'; agent: string; stop: Stop }
   | { type: 'cleared'; agent: string; how: string }
   | { type: 'native'; id: string }
+  | { type: 'approvals'; approvals: Approvals }
   | { type: 'kit'; kit: KitItem[] }
   | { type: 'handover'; at: number }
+  | { type: 'edit'; agent: string; edit: Edit }
+  | { type: 'undone'; agent: string }
   | { type: 'committed'; commit: string }
   | { type: 'archived' }
 

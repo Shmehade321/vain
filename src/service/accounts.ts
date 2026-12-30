@@ -1,0 +1,64 @@
+import { spawn } from 'node:child_process'
+import type { AgentInfo, Limits } from '../shared/protocol.ts'
+import { oneLine } from '../shared/format.ts'
+import type { Choice } from '../shared/picker.ts'
+import { limits } from './agents/codex.ts'
+import { Rpc } from './agents/rpc.ts'
+import { run } from './exec.ts'
+import { direct } from './find.ts'
+import { endTree } from './procs.ts'
+
+type Env = Record<string, string>
+async function codex<T>(program: string, env: Env, cwd: string, f: (r: Rpc) => Promise<T>): Promise<T> {
+  const r = new Rpc(program, env, cwd, { note() {}, ask: () => Promise.reject(new Error('Not supported')), exit() {} })
+  try { await r.hello(); return await f(r) } finally { if (r.child.pid && r.child.exitCode === null) await endTree(r.child.pid) }
+}
+
+/** Asks each program about its own sign-in. Vain never opens the files where the sign-in is kept. */
+export async function account(a: AgentInfo, env: Env, cwd: string): Promise<{ signedIn?: boolean; account?: string; limits?: Limits }> {
+  if (!a.found || !a.path) return {}
+  try {
+    if (a.kind === 'claude') {
+      const d = direct(a.path, env), r = await run(d.cmd, [...d.args, 'auth', 'status', '--json'], { env, timeout: 20_000 })
+      const v = JSON.parse(r.out)
+      return { signedIn: v.loggedIn === true, account: v.loggedIn ? ({ claude_ai: 'Claude plan', 'claude.ai': 'Claude plan', console: 'Anthropic Console', api_key: 'API key' } as Record<string, string>)[v.authMethod] ?? v.subscriptionType ?? 'Signed in' : undefined }
+    }
+    return await codex(a.path, env, cwd, async (r) => {
+      const v = await r.call('account/read', {}, 20_000), who = v.account
+      let l: Limits | undefined
+      if (who?.type === 'chatgpt') await r.call('account/rateLimits/read', {}, 15_000).then((x) => limits(x.rateLimits, { limits: (text, percent, resets) => { l = { agent: 'codex', text, percent, resets } } })).catch(() => {})
+      return { signedIn: !!who || !v.requiresOpenaiAuth, account: who?.type === 'chatgpt' ? `ChatGPT ${who.planType}` : who?.type === 'apiKey' ? 'API key' : who ? who.type : v.requiresOpenaiAuth ? undefined : 'Own provider', limits: l }
+    })
+  } catch { return {} }
+}
+
+export async function codexCatalog(program: string, env: Env, root: string): Promise<{ kit: Choice[]; servers: Record<string, unknown> }> {
+  return codex(program, env, root, async (r) => {
+    const [s, c] = await Promise.all([r.call('skills/list', { cwds: [root] }), r.call('config/read', { cwd: root })])
+    const kit: Choice[] = [], servers: Record<string, unknown> = {}
+    for (const [name, d] of Object.entries((c.config?.mcp_servers ?? {}) as Record<string, any>)) if (d?.enabled !== false) kit.push({ id: `mcp:${name}`, kind: 'mcp', name, desc: oneLine(d.command ? [d.command, ...(d.args ?? [])].join(' ') : String(d.url ?? ''), 200) })
+    for (const k of (s.data?.[0]?.skills ?? []) as any[]) if (k.enabled) {
+      const id = `skill:${k.name}`
+      servers[id] = k.path
+      kit.push({ id, kind: 'skill', name: k.name, desc: oneLine(k.shortDescription ?? k.description ?? '', 400), tokens: Math.ceil((k.name.length + (k.description?.length ?? 0)) / 4) })
+    }
+    return { kit, servers }
+  })
+}
+
+/** Starts the program's own sign-in. Resolves with an address to open, if the program gives one. */
+export async function login(a: AgentInfo, env: Env, cwd: string, done: () => void): Promise<{ url?: string }> {
+  if (a.kind === 'claude') {
+    const d = direct(a.path!, env), p = spawn(d.cmd, [...d.args, 'auth', 'login', '--claudeai'], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    p.on('error', done); p.on('close', done)
+    setTimeout(() => { if (p.exitCode === null && p.pid) void endTree(p.pid) }, 600_000).unref()
+    return {} // Claude Code opens the browser itself.
+  }
+  let finish = () => {}
+  const r = new Rpc(a.path!, env, cwd, { note: (m) => { if (m === 'account/login/completed') finish() }, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() })
+  finish = () => { if (r.child.pid) void endTree(r.child.pid) }
+  await r.hello()
+  const v = await r.call('account/login/start', { type: 'chatgpt' })
+  setTimeout(finish, 600_000).unref()
+  return { url: v.authUrl }
+}

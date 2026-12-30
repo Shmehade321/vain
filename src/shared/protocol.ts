@@ -5,7 +5,7 @@ import type { Settings } from './settings.ts'
 
 export const PROTOCOL = 1
 
-export interface Proc { id: string; session: string; command: string; state: 'running' | 'idle' | 'exited'; code?: number; since: number; until?: number; idleSince?: number; cpu?: number; memory?: number; hasLog: boolean; canStart: boolean }
+export interface Proc { id: string; session: string; command: string; state: 'running' | 'exited'; ok?: boolean; since: number; until?: number; cpu?: number; memory?: number; hasLog: boolean; kind: 'command' | 'server' }
 export interface AgentInfo { kind: AgentKind; found: boolean; path?: string; version?: string; tooOld?: string; signedIn?: boolean; account?: string; envKey: boolean; error?: string; hasKey: boolean }
 export interface RepoInfo { root: string; name: string; branch: string; dirty: number; setup: Setup; ignored: string[] }
 export interface FileDiff { path: string; old?: string; status: 'added' | 'changed' | 'deleted' | 'renamed'; plus: number; minus: number; binary: boolean; hunks: string; cut: boolean }
@@ -32,7 +32,6 @@ export interface Methods {
   'ask.answer': (p: { id: string; ask: string; answer: 'allow' | 'always' | 'deny'; text?: string; answers?: Record<string, string> }) => null
   'item.output': (p: { id: string; item: string }) => { text: string }
   'proc.stop': (p: { id: string; proc: string }) => null
-  'proc.start': (p: { id: string; proc: string }) => null
   'proc.log': (p: { id: string; proc: string }) => { text: string }
   'settings.set': (p: { settings: Settings }) => null
   'agents.refresh': (p: Record<string, never>) => AgentInfo[]
@@ -52,7 +51,6 @@ export type Push =
   | { push: 'agents'; agents: AgentInfo[] }
   | { push: 'limits'; limits: Limits[] }
   | { push: 'settings'; settings: Settings }
-  | { push: 'quiet'; session: string; agent: string; since: number; on: string }
 
 /** An error whose words are meant for the person. */
 export class UserError extends Error { constructor(message: string, readonly code = 'user') { super(message); this.name = 'UserError' } }

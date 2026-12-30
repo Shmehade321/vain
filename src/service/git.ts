@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Edit } from '../shared/events.ts'
 import { UserError, type FileDiff } from '../shared/protocol.ts'
 import { run } from './exec.ts'
 import { inside, privateDir } from './paths.ts'
@@ -126,7 +127,6 @@ export async function commit(dir: string, message: string): Promise<{ commit: st
 }
 export const uncommitted = async (dir: string) => (await git(dir, ['status', '--porcelain', '-z'])).split('\0').filter(Boolean).length
 
-export interface Edit { path: string; before: string | null; after: string | null }
 /** The Git object id of a file as it is now, or null when it does not exist. */
 export async function hashFile(dir: string, file: string): Promise<string | null> {
   const full = path.resolve(dir, file)
@@ -160,4 +160,22 @@ export async function undoEdits(dir: string, edits: Edit[]): Promise<{ restored:
 async function runRaw(dir: string, blob: string): Promise<Buffer> {
   const { execFile } = await import('node:child_process')
   return new Promise((ok, no) => execFile('git', ['cat-file', 'blob', blob], { cwd: dir, env: ENV, encoding: 'buffer', maxBuffer: 1e9 }, (e, out) => (e ? no(e) : ok(out))))
+}
+
+/** The content a file had before a unified diff was applied to it, stored as a Git object. */
+export async function beforeDiff(dir: string, file: string, diff: string): Promise<string | null> {
+  const lines = fs.readFileSync(path.resolve(dir, file), 'utf8').split('\n'), out: string[] = []
+  let at = 0
+  for (const h of diff.split(/^(?=@@ )/m)) {
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(h)
+    if (!m) continue
+    const start = Number(m[1]) - (m[2] === '0' ? 0 : 1)
+    out.push(...lines.slice(at, start)); at = start
+    for (const l of h.split('\n').slice(1)) {
+      if (l[0] === '-') out.push(l.slice(1))
+      else if (l[0] === '+' || l[0] === ' ') { if (lines[at] !== l.slice(1)) return null; if (l[0] === ' ') out.push(lines[at]!); at++ }
+    }
+  }
+  out.push(...lines.slice(at))
+  return (await git(dir, ['hash-object', '-w', '--stdin', '--no-filters'], { input: out.join('\n') })).trim()
 }

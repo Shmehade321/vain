@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, test } from 'vitest'
-import { addWorktree, changes, checkRepo, commit, hashFile, removeWorktree, Snapshots, uncommitted, undoEdits, type Edit } from '../../src/service/git.ts'
+import type { Edit } from '../../src/shared/events.ts'
+import { addWorktree, changes, checkRepo, commit, hashFile, removeWorktree, Snapshots, uncommitted, undoEdits } from '../../src/service/git.ts'
 
 let tmp: string, repo: string, dir: string
 const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8' })

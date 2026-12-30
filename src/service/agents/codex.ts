@@ -1,0 +1,173 @@
+import path from 'node:path'
+import type { Question } from '../../shared/events.ts'
+import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
+import { beforeDiff, git, hashFile } from '../git.ts'
+import { inside } from '../paths.ts'
+import { endTree } from '../procs.ts'
+import { Rpc } from './rpc.ts'
+import type { Host, Run, RunOptions, Step } from './types.ts'
+
+/** Codex reports commands wrapped in a shell call. People want to see what they would type. */
+export function unwrap(c: string): string {
+  const m = /^\S*(?:ba|z|da)?sh(?:\.exe)? -l?c (['"]?)([\s\S]*)\1$/.exec(c)
+  return m ? (m[1] === "'" ? m[2]!.replace(/'\\''/g, "'") : m[1] === '"' ? m[2]!.replace(/\\(["\\$`])/g, '$1') : m[2]!) : c
+}
+export const kindOf = (e: unknown): { kind: string; status?: number } => {
+  if (typeof e === 'string') return { kind: e }
+  const k = e && typeof e === 'object' ? Object.keys(e)[0] : undefined
+  return k ? { kind: k, status: (e as Record<string, { httpStatusCode?: number }>)[k]?.httpStatusCode ?? undefined } : { kind: '' }
+}
+const text = (t: string) => [{ type: 'text', text: t, text_elements: [] }]
+
+export function startCodex(o: RunOptions, host: Host): Run {
+  let main = '', stopping = false, ended = false
+  const turns = new Map<string, string>(), names = new Map<string, string>(), held = new Set<string>(), stopped = new Set<string>(), totals = new Map<string, any>()
+  const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: string; diff: string }[]>()
+  const agentOf = (thread: string) => (thread === main ? 'main' : thread)
+  const threadOf = (agent: string) => (agent === 'main' ? main : agent)
+  const known = (id: string, name?: string) => { if (id === 'main' || (names.has(id) && !name)) return; names.set(id, name ?? 'Subagent'); host.agent(id, names.get(id)!, 'main') }
+  const limit = o.trimOver > 0 ? Math.ceil(o.trimOver / 4) : 0
+
+  const rpc = new Rpc(o.program, { ...o.env, ...(o.key ? { VAIN_CODEX_KEY: o.key } : {}) }, o.dir, {
+    note: (m, p) => { if (!stopping) note(m, p) }, ask,
+    exit: (code, signal, err) => finish({ code, signal, stderr: err ?? rpc.stderr }),
+  })
+  if (rpc.child.pid) host.pid(rpc.child.pid)
+  const finish = (e: { code?: number | null; signal?: string | null; stderr: string; reported?: { kind?: string; message: string; status?: number } }) => { if (ended || stopping) return; ended = true; host.ended(e) }
+
+  const config: Record<string, unknown> = {
+    ...(limit ? { tool_output_token_limit: limit } : {}),
+    ...Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && !k.on).map((k) => [`mcp_servers.${/^[\w-]+$/.test(k.name) ? k.name : JSON.stringify(k.name)}.enabled`, false])),
+    'skills.config': o.kit.filter((k) => k.kind === 'skill' && !k.on && o.servers[k.id]).map((k) => ({ path: o.servers[k.id], enabled: false })),
+    ...(o.key ? { 'model_providers.vain': { name: 'OpenAI', base_url: o.env.OPENAI_BASE_URL || 'https://api.openai.com/v1', env_key: 'VAIN_CODEX_KEY', wire_api: 'responses' } } : {}),
+  }
+  const ready = (async () => {
+    await rpc.hello()
+    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(o.model ? { model: o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}) }
+    const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
+    main = r.thread.id
+    host.native(main)
+  })()
+  ready.catch((e: Error) => setTimeout(() => finish({ stderr: rpc.stderr, reported: { message: e.message } }), 300))
+
+  async function begin(agent: string, words: string) {
+    await ready
+    stopped.delete(agent)
+    host.state(agent, 'work', 'Thinking')
+    const id = threadOf(agent), t = turns.get(id)
+    if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); host.received(); return } catch { /* the turn just ended, so start a new one */ } }
+    const r = await rpc.call('turn/start', { threadId: id, input: text(words) })
+    turns.set(id, r.turn.id)
+    host.received()
+  }
+  const go = (agent: string, words: string) => { begin(agent, words).catch((e: Error) => { if (!ended && !stopping) { if (agent === 'main') finish({ stderr: rpc.stderr, reported: { message: e.message } }); else host.state(agent, 'failed', oneLine(e.message, 160)) } }) }
+  const interrupt = async (thread: string) => { const t = turns.get(thread); if (t) await rpc.call('turn/interrupt', { threadId: thread, turnId: t }, 10_000).catch(() => {}) }
+
+  function show(p: any): { verb: string; text: string; cat: 'files' | 'out' | 'chat' } | undefined {
+    const i = p.item
+    switch (i.type) {
+      case 'commandExecution': return { verb: 'Ran', text: reveal(unwrap(i.command)), cat: 'out' }
+      case 'fileChange': return { verb: i.changes.every((c: any) => c.kind.type === 'add') ? 'Wrote' : 'Edited', text: i.changes.map((c: any) => path.relative(o.dir, path.resolve(o.dir, c.path))).join(', '), cat: 'files' }
+      case 'mcpToolCall': return { verb: `Used ${i.server}`, text: i.tool, cat: 'out' }
+      case 'webSearch': return { verb: 'Searched the web for', text: i.query ?? '', cat: 'out' }
+      case 'collabAgentToolCall': return i.tool === 'spawnAgent' ? { verb: 'Started subagent', text: oneLine(i.prompt ?? '', 80), cat: 'chat' } : undefined
+    }
+    return undefined
+  }
+
+  function note(m: string, p: any) {
+    if (m === 'thread/started') { const t = p.thread; if (main && t.id !== main && t.parentThreadId) known(t.id, t.agentNickname ?? t.name ?? undefined); return }
+    if (m === 'account/rateLimits/updated') { limits(p.rateLimits, host); return }
+    if (!p?.threadId || !main) return
+    const agent = agentOf(p.threadId)
+    if (agent !== 'main') known(agent)
+    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) void interrupt(p.threadId) }
+    else if (m === 'item/started') {
+      const d = show(p), i = p.item
+      if (!d) return
+      const step: Step = { agent, id: i.id, tool: i.type, command: i.type === 'commandExecution' ? unwrap(i.command) : undefined, key: i.type === 'commandExecution' ? unwrap(i.command) : `${d.verb} ${d.text}` }
+      steps.set(i.id, step)
+      if (i.type === 'fileChange') files.set(i.id, i.changes)
+      host.item(agent, { id: i.id, kind: 'tool', ...d })
+    } else if (m === 'item/completed') void completed(agent, p)
+    else if (m === 'thread/tokenUsage/updated') {
+      const last = p.tokenUsage.last, t = p.tokenUsage.total, was = totals.get(agent)
+      const cut = (u: any) => ({ input: Math.max(0, u.inputTokens - u.cachedInputTokens - (u.cacheWriteInputTokens ?? 0)), cacheWrite: u.cacheWriteInputTokens ?? 0, cacheRead: u.cachedInputTokens, output: u.outputTokens })
+      const now = cut(t), old = was ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
+      totals.set(agent, now)
+      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...now }, was || !o.resume ? { input: now.input - old.input, cacheWrite: now.cacheWrite - old.cacheWrite, cacheRead: now.cacheRead - old.cacheRead, output: now.output - old.output } : cut(last))
+    } else if (m === 'error' && p.willRetry) host.now(agent, `Waiting to try again. ${oneLine(p.error.message, 120)}`)
+    else if (m === 'turn/completed') {
+      turns.delete(p.threadId)
+      const s = p.turn.status
+      if (s === 'completed') host.state(agent, 'done', 'Finished')
+      else if (s === 'failed') {
+        const e = p.turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
+        if (agent === 'main') finish({ stderr: '', reported }); else host.state(agent, 'failed', oneLine(reported.message, 160))
+      } else if (!held.has(agent)) host.state(agent, 'stopped', 'Stopped')
+    }
+  }
+
+  async function completed(agent: string, p: any) {
+    const i = p.item, step = steps.get(i.id)
+    steps.delete(i.id)
+    if (i.type === 'agentMessage') { if (i.text.trim()) host.item(agent, { id: i.id, kind: 'say', text: plain(i.text), cat: 'chat', sent: estimate(i.text), end: Date.now() }); return }
+    if (i.type === 'contextCompaction') { host.item(agent, { id: i.id, kind: 'note', text: 'Codex summarized the conversation to make room', cat: 'chat', end: Date.now() }); return }
+    if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
+    if (!step) return
+    const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
+    if (i.status === 'declined') { host.itemDone(agent, i.id, { ok: false, res: 'Refused by you' }); return }
+    if (i.type === 'fileChange' && i.status === 'completed') for (const c of i.changes) {
+      const file = path.relative(o.dir, path.resolve(o.dir, c.path))
+      if (file.startsWith('..')) continue
+      const to = c.kind.move_path ? path.relative(o.dir, path.resolve(o.dir, c.kind.move_path)) : file
+      const after = await hashFile(o.dir, to)
+      let was: string | null = null
+      if (c.kind.type === 'update') was = (await beforeDiff(o.dir, to, c.diff).catch(() => null)) ?? 'unknown'
+      else if (c.kind.type === 'delete') was = (await git(o.dir, ['hash-object', '-w', '--stdin', '--no-filters'], { input: c.diff })).trim()
+      if (to !== file) { host.edited(agent, file, was, null); host.edited(agent, to, null, after) } else host.edited(agent, file, was, after)
+    }
+    const output = i.type === 'commandExecution' ? plain(i.aggregatedOutput ?? '') : i.type === 'mcpToolCall' ? JSON.stringify(i.result ?? i.error ?? '') : ''
+    await host.after(step, { ok, output, sent: limit && estimate(output) > limit ? output.slice(0, limit * 2) + '\n[…]\n' + output.slice(-limit * 2) : output })
+  }
+
+  async function ask(m: string, p: any): Promise<unknown> {
+    const agent = p?.threadId ? agentOf(p.threadId) : 'main'
+    if (stopping || held.has(agent)) return m.endsWith('requestApproval') ? { decision: 'cancel' } : Promise.reject(new Error('stopped'))
+    if (m === 'item/commandExecution/requestApproval') {
+      const a = await host.ask({ agent, kind: 'command', title: 'Run this command?', body: reveal(unwrap(p.command ?? '')), reason: p.reason ?? undefined, canAlways: !p.availableDecisions || p.availableDecisions.includes('acceptForSession') })
+      return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
+    }
+    if (m === 'item/fileChange/requestApproval') {
+      const list = files.get(p.itemId) ?? []
+      if (list.length && !p.grantRoot && list.every((c) => inside(o.dir, c.path))) return { decision: 'accept' }
+      const a = await host.ask({ agent, kind: 'tool', title: 'Change files outside the session folder?', body: list.map((c) => c.path).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
+      return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
+    }
+    if (m === 'item/tool/requestUserInput') {
+      const questions = p.questions.map((q: any): Question => ({ question: q.question, header: q.header, options: (q.options ?? []).map((x: any) => ({ label: x.label, description: x.description })) }))
+      const a = await host.ask({ agent, kind: 'question', title: questions[0]?.question ?? 'The agent has a question', body: '', questions, canAlways: false })
+      return { answers: Object.fromEntries(p.questions.map((q: any) => [q.id, { answers: a.allow ? [a.answers?.[q.question] ?? ''] : [] }])) }
+    }
+    host.item(agent, { id: `declined-${p?.itemId ?? Date.now()}`, kind: 'note', text: `Vain declined a request it does not support (${m}). Codex was told and can go on.`, cat: 'chat', end: Date.now() })
+    if (m === 'mcpServer/elicitation/request') return { action: 'decline', content: null, _meta: null }
+    if (m === 'item/permissions/requestApproval') return { permissions: {}, scope: 'turn' }
+    throw new Error('Not supported by vain')
+  }
+
+  return {
+    send: (t) => go('main', t),
+    tell(agent, t) { go(agent, t); return 'now' },
+    hold(agent) { held.add(agent); void ready.then(() => interrupt(threadOf(agent))) },
+    release(agent, t) { if (!held.delete(agent)) return; go(agent, t || 'Continue where you left off.') },
+    async stopAgent(agent) { held.delete(agent); stopped.add(agent); await interrupt(threadOf(agent)); host.state(agent, 'stopped', 'Stopped by you') },
+    async stop() { if (stopping) return; stopping = true; if (rpc.child.pid && rpc.child.exitCode === null && rpc.child.signalCode === null) await endTree(rpc.child.pid) },
+  }
+}
+
+export function limits(r: any, host: Pick<Host, 'limits'>) {
+  const w = r?.primary
+  if (!w) return
+  const m = w.windowDurationMins
+  host.limits(m === 300 ? '5-hour limit' : m === 10_080 ? 'Weekly limit' : 'Plan limit', Math.round(w.usedPercent), w.resetsAt ? w.resetsAt * 1000 : undefined)
+}
