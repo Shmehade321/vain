@@ -57,10 +57,11 @@ describe('processes', () => {
     expect(born(known, [p(11, 1, 500), p(12, 11, 510), p(14, 10, 50)])).toEqual([])
   })
   it.runIf(process.platform === 'win32')('ends a program that keeps starting others', async () => {
-    const code = "setInterval(()=>require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},83000)'],{stdio:'ignore'}),250)"
-    await all(COLD); const c = spawn(process.execPath, ['-e', code], { stdio: 'ignore' }), left = async () => (await all()).filter((p) => /-e "?setTimeout\(\(\)=>\{\},83000\)/.test(p.args))
-    await new Promise((r) => setTimeout(r, 1500)); expect((await left()).length).toBeGreaterThan(0)
-    await endTree(c.pid!); const l = await left(); await end(l); expect(l.map((p) => p.args)).toEqual([])
+    // Not started by Node: Node takes its children with it on Windows, and an agent's program may not.
+    const code = `while ($true) { Start-Process -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e','setTimeout(()=>{},83000)'; Start-Sleep -Milliseconds 100 }`
+    await all(COLD); const c = spawn('powershell.exe', ['-NoProfile', '-Command', code], { stdio: 'ignore' }), left = async () => (await all()).filter((p) => /node\.exe"?\s+-e\s+"?setTimeout\(\(\)=>\{\},83000\)/.test(p.args))
+    await new Promise((r) => setTimeout(r, 3000)); expect((await left()).length).toBeGreaterThan(0)
+    await endTree(c.pid!); const l = await left(); await end(l); expect(l.length).toBe(0)
   }, 120_000)
   it.skipIf(process.platform === 'win32')('ends the program itself even when the system lists nothing', async () => {
     put('bin/ps', '#!/bin/sh\nexit 0\n'); fs.chmodSync(path.join(dir, 'bin/ps'), 0o755); const old = process.env.PATH, c = spawn('/bin/sleep', ['79'], { stdio: 'ignore' }), gone = new Promise((r) => c.on('exit', r))
