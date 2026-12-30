@@ -106,8 +106,9 @@ describe('real Claude Code', () => {
   })
 
   it('shows and ends a program that cut itself loose from its command', async () => {
-    const id = await begin((b) => results(b) ? { text: 'x', wait: 20_000 } : { tools: [sh('(sleep 71 &) ; sleep 3')] }, { approvals: 'ask' }); const stop = approve(id), left = async () => (await all()).filter((p) => /^\S*.*sleep(\.exe"?)? +71/.test(p.args))
-    await until(() => api.reqs.some((b) => results(b) > 0), 'the command to end'); await nap(process.platform === 'win32' ? 4000 : 1500); expect(m.procs().map((p) => p.command)).toEqual(['sleep 71']); await m.stopAgent(id, 'main'); stop(); await nap(500); expect(await left()).toEqual([])
+    const loose = 'node -e "setTimeout(()=>{},71000)"'
+    const id = await begin((b) => results(b) ? { text: 'x', wait: 20_000 } : { tools: [sh(process.platform === 'win32' ? `(${loose} &) ; sleep 5` : `(${loose} > /dev/null 2>&1 &) ; echo started`)] }, { approvals: 'ask' }); const stop = approve(id), left = async () => (await all()).filter((p) => /^\S*node.*71000/.test(p.args))
+    await until(() => api.reqs.some((b) => results(b) > 0), 'the command to end'); await until(() => m.procs().map((p) => p.command).join().includes('71000'), 'the loose program to be shown'); await m.stopAgent(id, 'main'); stop(); await nap(500); expect(await left()).toEqual([])
   })
 
   it('loads only the chosen skills and servers', async () => {

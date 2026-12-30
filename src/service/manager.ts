@@ -19,7 +19,7 @@ import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapsh
 import { handover } from './handover.ts'
 import { inside } from './paths.ts'
 import { brought, covers } from './trust.ts'
-import { all, end, endTree, label, type Mark, memory, type P, readTail, tree } from './procs.ts'
+import { all, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
 import type { Store } from './store.ts'
 
@@ -34,6 +34,8 @@ interface Live {
   turn: number
   pid?: number
   marks: Mark[]
+  /** Names each start of the agent in the environment of everything it starts. */
+  runs: string[]
   snaps: Snapshots
   detector: Detector
   asks: Map<string, (a: Answer) => void>
@@ -117,7 +119,7 @@ export class Manager {
     if (have) return have
     const s = this.state(id)
     const l: Live = {
-      id, turn: 0, marks: [], detector: new Detector(this.settings.loopCount, this.settings.budget), asks: new Map(), waits: new Map(), unsent: [], bg: new Map(), procs: [], born: new Map(), kitDirty: false, idleAt: Date.now(), starting: false, paused: false, resumed: [],
+      id, turn: 0, marks: [], runs: [], detector: new Detector(this.settings.loopCount, this.settings.budget), asks: new Map(), waits: new Map(), unsent: [], bg: new Map(), procs: [], born: new Map(), kitDirty: false, idleAt: Date.now(), starting: false, paused: false, resumed: [],
       snaps: new Snapshots(s.repo, s.dir, id, path.join(this.store.sessionDir(id), 'git'), s.snapshot.n, s.snapshot.commit, s.base),
     }
     // A message that never reached the agent goes out with the next one.
@@ -239,7 +241,9 @@ export class Manager {
     if (!mine()) return
     // Paused while the settings were read: wait again before anything can use tokens.
     if (l.paused) return this.launch(id, l, turn, mine)
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent === 'claude' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const token = randomBytes(6).toString('hex')
+    l.runs.push(token)
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent === 'claude' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     const gone = s.agent === 'claude' && found ? s.kit.filter((k) => k.kind === 'mcp' && k.on && !servers[k.id]) : []
     if (gone.length) {
       this.emit(id, { type: 'kit', kit: s.kit.map((k) => (gone.includes(k) ? { ...k, on: false, why: 'Not loaded: it was changed or removed since you turned it on' } : k)) })
@@ -366,13 +370,13 @@ export class Manager {
   private async settle(id: string) { const l = this.at(id); while (l.snapping) await l.snapping; const s = await l.snaps.take('Now'); if (s) this.emit(id, { type: 'snapshot', ...s }) }
 
   private async ended(id: string, e: Omit<Ended, 'agent' | 'lastCommand' | 'memory'>) {
-    const l = this.at(id), run = l.run, marks = l.marks
+    const l = this.at(id), run = l.run, marks = l.marks, runs = l.runs.splice(0)
     const turn = ++l.turn
     l.run = undefined; l.pid = undefined
     this.dropWaiting(id, 'The agent stopped')
     this.closeAgents(this.state(id), 'Stopped with the main agent')
     await run?.stop()
-    await end(marks).catch(() => {})
+    await this.sweep(marks, runs)
     // A message written meanwhile has already started the agent again.
     if (this.live.get(id) !== l || l.turn !== turn) return
     // The program was ended before it saved the conversation. Start again with what vain knows, instead of failing each time.
@@ -476,12 +480,12 @@ export class Manager {
     if (a.code !== 'work' && a.code !== 'held' && a.code !== 'paused' && !l.run && !l.starting) return
     // From here on, a start or setup that is still under way finds that it is no longer wanted.
     l.turn++
-    const run = l.run, setup = l.setup, marks = l.marks; l.run = undefined; l.pid = undefined; l.setup = undefined; l.starting = false
+    const run = l.run, setup = l.setup, marks = l.marks, runs = l.runs.splice(0); l.run = undefined; l.pid = undefined; l.setup = undefined; l.starting = false
     this.goOn(l)
     this.dropWaiting(id, 'You stopped the agent')
     this.closeAgents(this.state(id), 'Stopped by you')
     this.emit(id, { type: 'agentState', agent: 'main', code: 'stopped', now: 'Stopped by you' })
-    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await end(marks).then(() => true, () => false)].every((x) => x !== false)
+    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await this.sweep(marks, runs)].every((x) => x !== false)
     if (!clean) this.emit(id, { type: 'item', agent: 'main', item: { id: `left-${Date.now()}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Vain stopped the agent, but could not list the programs on this computer. Something the agent started may still be running.' } })
     await this.settle(id)
   }
@@ -639,20 +643,25 @@ export class Manager {
       const m = await memory()
       this.memory = [...this.memory.filter((x) => x.t > Date.now() - 30_000), { t: Date.now(), ...m }]
       if (!running.length && ![...this.live.values()].some((l) => l.procs.some((p) => p.state === 'running'))) { this.saveMarks([]); return }
-      const list = await all(), before = JSON.stringify(this.procs())
-      for (const l of this.live.values()) this.watch(l, list)
+      const list = await all(), of = await strays(list), before = JSON.stringify(this.procs())
+      for (const l of this.live.values()) this.watch(l, list, of)
       this.saveMarks([...this.live.values()].flatMap((l) => (l.run || l.setup ? l.marks : [])))
       if (JSON.stringify(this.procs()) !== before) this.push({ push: 'procs', procs: this.procs() })
       for (const l of running) if (l.run) this.rest(l)
     } catch (e) { console.error('watching processes failed', e) } finally { this.polling = false }
   }
   private marked = ''
+  /** Ends what is left of an agent after its program has ended. False when the system could not list its programs. */
+  private async sweep(marks: Mark[], runs: string[]): Promise<boolean> {
+    try { const list = await all(), of = await strays(list); await end([...marks, ...list.filter((p) => runs.includes(of.get(p.pid) ?? '')).flatMap((p) => tree(list, p.pid))], list); return true } catch { return false }
+  }
   private saveMarks(marks: Mark[]) { const t = JSON.stringify(marks.map(({ pid, start }) => ({ pid, start }))); if (t !== this.marked) { this.marked = t; this.store.writeJson('running.json', { marks: JSON.parse(t) }) } }
 
-  private watch(l: Live, list: P[]) {
+  private watch(l: Live, list: P[], of: Map<number, string>) {
     const now = Date.now(), root = l.run ? l.pid : l.setup, t = root ? tree(list, root) : []
     // A program that cut itself loose from the agent is still the agent's. Keep showing it, and end it with the rest.
-    const loose = list.filter((p) => !t.includes(p) && l.marks.some((k) => k.pid === p.pid && k.start === p.start))
+    const free = list.filter((p) => l.runs.includes(of.get(p.pid) ?? '')).flatMap((p) => tree(list, p.pid))
+    const loose = list.filter((p) => !t.includes(p) && (free.includes(p) || l.marks.some((k) => k.pid === p.pid && k.start === p.start)))
     if (t.length) l.marks = [...t, ...loose].map(({ pid, start }) => ({ pid, start }))
     const pids = new Map<string, number>(), procs: Proc[] = [], taken = new Set<string>()
     const servers = this.store.sessions.get(l.id)?.kit.filter((k) => k.kind === 'mcp' && k.on) ?? []
@@ -687,7 +696,7 @@ export class Manager {
     void run?.stop()
   }
 
-  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; this.goOn(l); if (l.setup) await endTree(l.setup); await l.run?.stop(); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
+  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; this.goOn(l); if (l.setup) await endTree(l.setup); await l.run?.stop(); if (l.runs.length) await this.sweep(l.marks, l.runs); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
 }
 interface Live { pidOf?: Map<string, number> }
 

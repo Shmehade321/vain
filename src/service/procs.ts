@@ -62,6 +62,28 @@ export function tree(list: P[], root: number): P[] {
   return out
 }
 
+const asked = new Map<string, string | undefined>()
+/**
+ * Programs whose parent has ended, with the `VAIN_RUN` they inherited from the agent that started them. macOS and
+ * Linux give such a program to the system, so nothing else tells whose it is. Each program is looked at once.
+ */
+export async function strays(list: P[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  if (process.platform === 'win32') return out
+  const by = new Map(list.map((p) => [p.pid, p])), key = (p: P) => `${p.pid} ${p.start}`
+  const alone = list.filter((p) => p.pid !== process.pid && (p.ppid === 1 || !by.has(p.ppid) || /\bsystemd\b.*--user/.test(by.get(p.ppid)!.args)))
+  const fresh = alone.filter((p) => !asked.has(key(p)))
+  for (let i = 0; i < fresh.length; i += 200) {
+    const some = fresh.slice(i, i + 200), text = (await run('ps', ['eww', '-o', 'pid=,command=', '-p', some.map((p) => p.pid).join(',')], { timeout: 10_000 }).catch(() => undefined))?.out
+    if (text === undefined) break
+    const found = new Map(text.split('\n').map((l) => [Number(/^\s*(\d+)/.exec(l)?.[1]), /\sVAIN_RUN=([0-9a-f]+)/.exec(l)?.[1]]))
+    for (const p of some) asked.set(key(p), found.get(p.pid))
+  }
+  const now = new Set(alone.map(key)); for (const k of asked.keys()) if (!now.has(k)) asked.delete(k)
+  for (const p of alone) { const v = asked.get(key(p)); if (v) out.set(p.pid, v) }
+  return out
+}
+
 export type Mark = Pick<P, 'pid' | 'start'>
 /** Ends processes, but only if each id still belongs to the same process as when it was noted. */
 export async function end(marks: Mark[], list?: P[]): Promise<number> {
