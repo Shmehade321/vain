@@ -1,0 +1,107 @@
+/**
+ * Runs the benchmark with the person's own Claude Code or Codex. This uses real tokens.
+ *   pnpm bench --agent claude --model <name> --savings none,all --yes
+ * Finished runs are kept in bench/results, so a stopped benchmark goes on where it was.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { inspect } from '../src/service/find.ts'
+import { Manager } from '../src/service/manager.ts'
+import { Store } from '../src/service/store.ts'
+import type { AgentKind } from '../src/shared/events.ts'
+import { tokens, weighted } from '../src/shared/format.ts'
+import { pick } from '../src/shared/picker.ts'
+import { DEFAULTS, type Savings } from '../src/shared/settings.ts'
+import { sessionCode, type SessionState } from '../src/shared/state.ts'
+import { check, make, SKILLS } from './fixture.ts'
+import { read, SAVINGS, summary, type Row } from './summary.ts'
+import { TASKS, type Task } from './tasks.ts'
+
+const HELP = `Usage: pnpm bench --agent claude|codex --model NAME [options]
+
+  --savings LIST   none, all, pick, trim, loop. Separate with commas. Default: none,all
+  --runs N         how often each task is run. Default: 3
+  --tasks LIST     only these tasks
+  --max N          stop after N cost-weighted tokens in this go. Default: 3000000
+  --minutes N      give up on a task after N minutes. Default: 15
+  --yes            start. Without it, only the plan is shown
+
+Agents run commands without asking you, in temporary folders but on this computer.
+Use a computer or container where that is fine.`
+
+export function savingsFor(name: string): Savings {
+  if (name !== 'none' && name !== 'all' && !SAVINGS.includes(name)) throw new Error(`There is no saving called "${name}".`)
+  const on = (k: string) => name === 'all' || name === k
+  // Suggesting a new conversation needs a person to accept it, so it never happens here.
+  return { pick: on('pick'), trim: on('trim'), loop: on('loop'), handover: false }
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const used = (s: SessionState) => s.agents.reduce((n, a) => n + weighted(a.usage), 0)
+
+/** Does what a person who always takes the first suggestion would do. */
+export async function attend(m: Manager, id: string, deadline: number): Promise<{ note?: string; holds: number }> {
+  let holds = 0
+  for (;;) {
+    const s = m.store.sessions.get(id)!, code = sessionCode(s)
+    if (Date.now() > deadline) { await m.stopAgent(id, 'main'); return { holds, note: 'Ran out of time' } }
+    for (const a of s.asks) m.answer(id, a.id, a.kind === 'question' ? 'deny' : 'allow', a.kind === 'question' ? 'Nobody is here to answer. Decide yourself and go on.' : undefined)
+    for (const a of s.agents) if (a.stop && a.code === 'held') {
+      if (++holds > 5) { await m.stopAgent(id, 'main'); return { holds, note: `Held six times. Last: ${a.stop.head}` } }
+      await m.resolve(id, a.id, 'redirect', a.stop.draft ?? 'Try a different approach.')
+    }
+    if (code === 'failed') return { holds, note: s.agents.find((a) => a.stop)!.stop!.head }
+    if (code === 'ready' || code === 'stopped') return { holds }
+    await wait(150)
+  }
+}
+
+export interface Plan { agent: AgentKind; model?: string; savings: string; run: number; task: Task; minutes: number }
+/** One task from an empty folder to a checked answer. */
+export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeof inspect>>): Promise<Row & { fault?: string }> {
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(base, 'run '))), repo = path.join(work, 'shop'), began = Date.now()
+  fs.mkdirSync(repo); make(p.task, repo)
+  const m = new Manager(new Store(path.join(work, 'data')), () => {}, 5_000)
+  try {
+    m.agents = [info]; m.settings = { ...DEFAULTS, savings: savingsFor(p.savings) }
+    // The person's own skills and servers are off in every run. Only the benchmark's own set differs.
+    const mine = new Set([...SKILLS.map((n) => `skill:${n}`), 'mcp:tracker'])
+    const kit = (await m.catalog(repo, p.agent)).kit
+    const ours = pick(p.task.prompt, kit.filter((k) => mine.has(k.id)).map((k) => ({ ...k, untrusted: undefined })), {}, {}, savingsFor(p.savings).pick)
+    const { id } = await m.create({ repo, prompt: p.task.prompt, agent: p.agent, model: p.model, approvals: 'ask', setup: { copy: [], command: '' }, kit: [...ours, ...kit.filter((k) => !mine.has(k.id)).map((k) => ({ ...k, on: false, why: 'Benchmark' }))], remember: {} })
+    const { note, holds } = await attend(m, id, began + p.minutes * 60_000)
+    const s = m.store.sessions.get(id)!, r = check(p.task, s.dir, path.join(work, 'hidden')), cause = s.agents[0]!.stop?.cause
+    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(used(s)), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined }
+  } finally { await m.close(); await wait(200); fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
+}
+
+async function main() {
+  const { values: v } = parseArgs({ options: { agent: { type: 'string' }, model: { type: 'string' }, savings: { type: 'string', default: 'none,all' }, runs: { type: 'string', default: '3' }, tasks: { type: 'string' }, max: { type: 'string', default: '3000000' }, minutes: { type: 'string', default: '15' }, yes: { type: 'boolean' }, help: { type: 'boolean' } } })
+  if (v.help || (v.agent !== 'claude' && v.agent !== 'codex')) { console.log(HELP); process.exit(v.help ? 0 : 1) }
+  const agent = v.agent, names = v.savings!.split(','), chosen = v.tasks?.split(','), dir = path.join(import.meta.dirname, 'results')
+  names.forEach(savingsFor)
+  const unknown = chosen?.filter((t) => !TASKS.some((x) => x.id === t)); if (unknown?.length) throw new Error(`There is no task called ${unknown.join(', ')}.`)
+  const have = new Set(read(dir).filter((r) => r.agent === agent && r.model === v.model).map((r) => `${r.task} ${r.run} ${r.savings}`))
+  // Settings take turns, so a slow hour or a changed model affects all of them alike.
+  const plans: Plan[] = []
+  for (let run = 1; run <= +v.runs!; run++) for (const task of TASKS) for (const savings of names) if ((!chosen || chosen.includes(task.id)) && !have.has(`${task.id} ${run} ${savings}`)) plans.push({ agent, model: v.model, savings, run, task, minutes: +v.minutes! })
+  console.log(`${plans.length} runs to do with ${agent}${v.model ? ` and ${v.model}` : ''}, ${have.size} already done. Stops after ${tokens(+v.max!)} cost-weighted tokens.`)
+  if (!v.yes) { console.log('Nothing was started. Add --yes to start. This uses your plan or API key.'); return }
+  const info = await inspect(agent, undefined, false)
+  if (!info.found) throw new Error(info.error ?? `${agent} was not found.`)
+  const base = path.join(os.homedir(), '.cache', 'vain-bench'); fs.mkdirSync(base, { recursive: true }); fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, `${agent}-${(v.model ?? 'default').replace(/[^\w.-]/g, '-')}.jsonl`)
+  let sum = 0
+  for (const [i, p] of plans.entries()) {
+    const { fault, ...row } = await once(p, base, info)
+    sum += row.tokens
+    console.log(`${i + 1}/${plans.length} ${p.task.id} #${p.run} ${p.savings}: ${row.pass ? 'pass' : 'FAIL'}, ${tokens(row.tokens)}${row.note ? `, ${row.note}` : ''}`)
+    // A run the agent never had a fair chance at says nothing about vain, so it is not kept.
+    if (fault) { console.log(`Stopped: ${fault}. Start the same command again to go on.`); process.exitCode = 1; break }
+    fs.appendFileSync(file, JSON.stringify(row) + '\n')
+    if (sum >= +v.max!) { console.log(`Stopped at ${tokens(sum)} cost-weighted tokens. Start the same command again to go on.`); break }
+  }
+  for (const [k, s] of Object.entries(summary(read(dir)))) console.log(`${k}: ${s.passed} of ${s.of} passed, ${s.before} without. ${s.fewer}% fewer tokens.`)
+}
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(import.meta.filename)) await main()

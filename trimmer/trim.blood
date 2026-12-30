@@ -1,7 +1,7 @@
 /// Shortens long command output for a coding agent: keeps the start, the end, and every line that
 /// reports a problem with the lines around it. Reads stdin, writes stdout. No files, no network.
 /// `src/service/trim.ts` holds the same rules for systems Blood does not support well yet;
-/// `cases.json` keeps the two in step.
+/// `cases.ts` keeps the two in step.
 namespace vain_trim
 
 const HEAD: u64 = 20

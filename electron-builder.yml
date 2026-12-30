@@ -1,0 +1,26 @@
+appId: io.github.shmehade321.vain
+productName: vain
+directories: { output: release, buildResources: assets }
+# Everything is bundled into dist, so no node_modules go in. That also keeps out the copy of Claude Code the SDK can bring.
+files: [dist/**, package.json, LICENSE, "!node_modules/**", "!**/*.map"]
+# The background service and the trimmer run as their own programs, so they need real files.
+asarUnpack: [dist/service/**]
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+npmRebuild: false
+publish: null
+electronFuses:
+  runAsNode: true # Starts the background service
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+mac:
+  category: public.app-category.developer-tools
+  identity: "-" # Signed for this computer only, until the project has a certificate
+  hardenedRuntime: false
+  target: [{ target: dmg, arch: [arm64, x64] }, { target: zip, arch: [arm64, x64] }]
+win:
+  target: [{ target: nsis, arch: [x64, arm64] }]
+nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, deleteAppDataOnUninstall: false }
+linux:
+  category: Development
+  target: [{ target: AppImage, arch: [x64] }]

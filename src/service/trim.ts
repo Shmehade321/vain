@@ -6,7 +6,7 @@ import { run } from './exec.ts'
 const HEAD = 20, TAIL = 40, AROUND = 2, MAX_MATCHES = 120, WIDE = 2_000, EDGE = 1_000
 const SIGNS = ['error', 'fail', 'fatal', 'panic', 'exception', 'traceback', 'warning:', '✗']
 
-/** Keeps the start, the end, and every line that reports a problem with the lines around it. Mirrors trimmer/src. */
+/** Keeps the start, the end, and every line that reports a problem with the lines around it. Mirrors trimmer/trim.blood. */
 export function trimText(text: string): string {
   const lines = text.split('\n')
   if (lines.at(-1) === '') lines.pop()
@@ -48,7 +48,7 @@ export const mayTrim = (command: string) => !SHOWS.test(command)
 export function bloodTrimmer(): string | undefined {
   if (process.env.VAIN_TRIMMER !== undefined) return process.env.VAIN_TRIMMER || undefined
   const here = path.dirname(fileURLToPath(import.meta.url)), name = `vain-trim-${process.platform}-${process.arch}`
-  return [path.join(here, name), path.join(here, '../../trimmer/bin', name)].map((p) => p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep)).find((p) => fs.existsSync(p))
+  return [path.join(here, name), path.join(here, '../../trimmer/bin', name)].find((p) => fs.existsSync(p))
 }
 
 /** Trims long output. Whatever goes wrong, the agent still gets the original. */

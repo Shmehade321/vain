@@ -1,0 +1,60 @@
+name: Check
+on:
+  push:
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # The tests drive the real programs against a stand-in model on this machine. No account or key is used.
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
+      - name: Install Blood
+        if: runner.os != 'Windows'
+        run: |
+          git clone --quiet --depth 1 --branch v0.0.27 https://github.com/anomalyco/blood "$RUNNER_TEMP/blood"
+          sh "$RUNNER_TEMP/blood/tools/install/install.sh" --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - if: runner.os != 'Windows'
+        run: pnpm trimmer
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:agents --testTimeout 90000
+      - name: Click through the app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb > /dev/null
+          xvfb-run -a -s "-screen 0 3200x2000x24" pnpm test:e2e
+      - name: Package
+        run: pnpm run package --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - name: Run a session in the packaged app
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node --import tsx test/package.ts; else node --import tsx test/package.ts; fi
+        env: { SHOTS: shots }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vain-${{ runner.os }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            shots/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14

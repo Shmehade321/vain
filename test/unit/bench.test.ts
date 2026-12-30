@@ -1,0 +1,42 @@
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll, describe, expect, test } from 'vitest'
+import { check, make, SKILLS, solve } from '../../bench/fixture.ts'
+import { summary, type Row } from '../../bench/summary.ts'
+import { TASKS } from '../../bench/tasks.ts'
+import { claudeCatalog } from '../../src/service/catalog.ts'
+import { pick } from '../../src/shared/picker.ts'
+
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vain-bench-')))
+afterAll(() => fs.rmSync(base, { recursive: true, force: true }))
+
+test('there are thirty different tasks', () => expect(new Set(TASKS.map((t) => t.id)).size).toBe(30))
+describe.concurrent('every task fails first and passes with its answer', () => {
+  test.each(TASKS.map((t) => [t.id, t] as const))('%s', async (id, t) => {
+    const dir = path.join(base, id); fs.mkdirSync(dir); make(t, dir)
+    expect(check(t, dir, path.join(base, 'hidden')).pass).toBe(false)
+    solve(t, dir)
+    const after = check(t, dir, path.join(base, 'hidden')); expect(after.pass, after.out).toBe(true)
+    const own = spawnSync('node', ['scripts/test.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } }); expect(own.status, own.stdout.slice(-3000)).toBe(0)
+  }, 60_000)
+})
+test('no task names a tool it does not need', () => {
+  const dir = path.join(base, 'kit'); fs.mkdirSync(dir); make(TASKS[0]!, dir)
+  const { kit } = claudeCatalog(dir, { HOME: path.join(base, 'nobody') })
+  expect(kit.length).toBe(SKILLS.length + 1)
+  for (const t of TASKS) expect(pick(t.prompt, kit).filter((k) => k.on).map((k) => `${t.id}: ${k.name}, ${k.why}`)).toEqual([])
+})
+
+describe('results', () => {
+  const rows = (savings: string, pass: (i: number) => boolean, tokens: number, agent: 'claude' | 'codex' = 'claude'): Row[] => Array.from({ length: 90 }, (_, i) => ({ agent, task: TASKS[i % 30]!.id, run: Math.floor(i / 30) + 1, savings, pass: pass(i), tokens, commit: 'x' }) as Row)
+  test('counts passes and tokens', () => {
+    const s = summary([...rows('none', (i) => i > 9, 1000), ...rows('trim', (i) => i > 8, 700)])
+    expect(s.trim).toMatchObject({ passed: 81, before: 80, of: 90, fewer: 30, ok: true })
+  })
+  test('one task fewer is not enough', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', (i) => i > 0, 10)]).trim!.ok).toBe(false))
+  test('an unfinished run gives no result', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 10).slice(1)]).trim).toBeUndefined())
+  test('agents are compared with themselves', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 10, 'codex')]).trim).toBeUndefined())
+  test('a saving must hold for every agent that was measured', () => expect(summary([...rows('none', () => true, 9), ...rows('trim', () => true, 9), ...rows('none', () => true, 9, 'codex'), ...rows('trim', () => false, 9, 'codex')]).trim!.ok).toBe(false))
+})

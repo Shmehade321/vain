@@ -23,7 +23,7 @@ const setLink = (l: Link) => { link = l; tell('link', l) }
 
 function launch() {
   // The service is a separate process, so closing or losing the window does not stop any agent.
-  const p = spawn(process.execPath, [path.join(root, 'service', 'main.mjs')], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dir, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', VAIN_VERSION: __VERSION__ } })
+  const p = spawn(process.execPath, [path.join(root, 'service', 'main.mjs').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dir, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', VAIN_VERSION: __VERSION__ } })
   p.on('error', () => {}); p.unref()
 }
 async function attach(first = true): Promise<void> {
