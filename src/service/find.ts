@@ -52,7 +52,8 @@ export function which(name: string, env: Record<string, string>): string | undef
  */
 export function direct(file: string, env: Record<string, string>): { cmd: string; args: string[] } {
   if (/\.(cmd|bat)$/i.test(file)) {
-    const m = /"%(?:dp0|~dp0)%?\\?([^"]+\.(?:c?js|mjs|exe))"/i.exec(fs.readFileSync(file, 'utf8'))
+    // The file also names the node.exe that may lie beside it. The program itself comes last.
+    const m = [...fs.readFileSync(file, 'utf8').matchAll(/"%(?:dp0|~dp0)%?\\?([^"]+\.(?:c?js|mjs|exe))"/gi)].filter((x) => !/(^|\\)node\.exe$/i.test(x[1]!)).at(-1)
     if (m) file = path.join(path.dirname(file), m[1]!.replace(/\\/g, path.sep))
   }
   if (/\.[cm]?js$/i.test(file)) return { cmd: which('node', env) ?? 'node', args: [file] }

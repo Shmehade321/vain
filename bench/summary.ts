@@ -1,11 +1,19 @@
 // Turns stored benchmark runs into one line per saving. Used by the build, by `pnpm release:check` and by the tests.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
 export const SAVINGS = ['pick', 'trim', 'loop']
 const TASKS = 30, RUNS = 3
 
-export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; seconds?: number; holds?: number; note?: string }
+/** Changes with the code that decides what a saving does, so an old result cannot approve new behaviour. */
+export function code(root = path.join(import.meta.dirname, '..')): string {
+  const h = createHash('sha256')
+  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+  return h.digest('hex').slice(0, 12)
+}
+
+export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
 export interface Line { passed: number; before: number; of: number; fewer: number; ok: boolean; agents: string[] }
 export function read(dir: string): Row[] {
   if (!fs.existsSync(dir)) return []
@@ -14,7 +22,7 @@ export function read(dir: string): Row[] {
 /** Compares each saving with no savings for the same agent and model. A saving counts only when all runs are there. */
 export function summary(rows: Row[]): Record<string, Line> {
   const sets = new Map<string, Record<string, Map<string, Row>>>()
-  for (const r of rows) { const k = `${r.agent} ${r.model ?? ''}`; if (!sets.has(k)) sets.set(k, {}); (sets.get(k)![r.savings] ??= new Map()).set(`${r.task} ${r.run}`, r) }
+  for (const r of rows) if (r.run <= RUNS) { const k = `${r.agent} ${r.model ?? ''}`; if (!sets.has(k)) sets.set(k, {}); (sets.get(k)![r.savings] ??= new Map()).set(`${r.task} ${r.run}`, r) }
   const full = (m?: Map<string, Row>): m is Map<string, Row> => m?.size === TASKS * RUNS, sum = (m: Map<string, Row>, f: (r: Row) => number) => [...m.values()].reduce((n, r) => n + f(r), 0)
   const out: Record<string, Line & { used: number; was: number }> = {}
   for (const [key, set] of sets) for (const name of [...SAVINGS, 'all']) {

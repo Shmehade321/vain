@@ -1,10 +1,11 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { beforeDiff, git, hashFile } from '../git.ts'
 import { inside } from '../paths.ts'
 import { endTree } from '../procs.ts'
-import { Rpc } from './rpc.ts'
+import { Rpc, trust } from './rpc.ts'
 import type { Host, Run, RunOptions, Step } from './types.ts'
 
 /** Codex reports commands wrapped in a shell call. People want to see what they would type. */
@@ -21,14 +22,14 @@ const text = (t: string) => [{ type: 'text', text: t, text_elements: [] }]
 
 export function startCodex(o: RunOptions, host: Host): Run {
   let main = '', stopping = false, ended = false
-  const turns = new Map<string, string>(), names = new Map<string, string>(), held = new Set<string>(), stopped = new Set<string>(), totals = new Map<string, any>()
-  const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: string; diff: string }[]>()
+  const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), stopped = new Set<string>(), totals = new Map<string, any>()
+  const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
   const agentOf = (thread: string) => (thread === main ? 'main' : thread)
   const threadOf = (agent: string) => (agent === 'main' ? main : agent)
   const known = (id: string, name?: string) => { if (id === 'main' || (names.has(id) && !name)) return; names.set(id, name ?? 'Subagent'); host.agent(id, names.get(id)!, 'main') }
   const limit = o.trimOver > 0 ? Math.ceil(o.trimOver / 4) : 0
 
-  const rpc = new Rpc(o.program, { ...o.env, ...(o.key ? { VAIN_CODEX_KEY: o.key } : {}) }, o.dir, {
+  const rpc = new Rpc(o.program, { ...o.env, ...(o.key ? { VAIN_CODEX_KEY: o.key } : {}) }, o.dir, [trust(o.trust, o.root, o.dir)], {
     note: (m, p) => { if (!stopping) note(m, p) }, ask,
     exit: (code, signal, err) => finish({ code, signal, stderr: err ?? rpc.stderr }),
   })
@@ -63,6 +64,9 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const go = (agent: string, words: string) => { begin(agent, words).catch((e: Error) => { if (!ended && !stopping) { if (agent === 'main') finish({ stderr: rpc.stderr, reported: { message: e.message } }); else host.state(agent, 'failed', oneLine(e.message, 160)) } }) }
   const interrupt = async (thread: string) => { const t = turns.get(thread); if (t) await rpc.call('turn/interrupt', { threadId: thread, turnId: t }, 10_000).catch(() => {}) }
 
+  /** The content of a file right now, or null. Read at once, because Codex does not wait for vain. */
+  const peek = (f: string): Buffer | null => { try { return fs.readFileSync(f) } catch { return null } }
+
   function show(p: any): { verb: string; text: string; cat: 'files' | 'out' | 'chat' } | undefined {
     const i = p.item
     switch (i.type) {
@@ -81,13 +85,13 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (!p?.threadId || !main) return
     const agent = agentOf(p.threadId)
     if (agent !== 'main') known(agent)
-    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) void interrupt(p.threadId) }
+    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
       const step: Step = { agent, id: i.id, tool: i.type, command: i.type === 'commandExecution' ? unwrap(i.command) : undefined, key: i.type === 'commandExecution' ? unwrap(i.command) : `${d.verb} ${d.text}` }
       steps.set(i.id, step)
-      if (i.type === 'fileChange') files.set(i.id, i.changes)
+      if (i.type === 'fileChange') { files.set(i.id, i.changes); before.set(i.id, new Map(i.changes.map((c: any) => [c.path, peek(path.resolve(o.dir, c.path))]))) }
       host.item(agent, { id: i.id, kind: 'tool', ...d })
     } else if (m === 'item/completed') void completed(agent, p)
     else if (m === 'thread/tokenUsage/updated') {
@@ -99,7 +103,9 @@ export function startCodex(o: RunOptions, host: Host): Run {
     } else if (m === 'error' && p.willRetry) host.now(agent, `Waiting to try again. ${oneLine(p.error.message, 120)}`)
     else if (m === 'turn/completed') {
       turns.delete(p.threadId)
+      host.unask(agent)
       const s = p.turn.status
+      if (s === 'completed') cut.delete(agent)
       if (s === 'completed') host.state(agent, 'done', 'Finished')
       else if (s === 'failed') {
         const e = p.turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
@@ -109,8 +115,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
 
   async function completed(agent: string, p: any) {
-    const i = p.item, step = steps.get(i.id)
-    steps.delete(i.id)
+    const i = p.item, step = steps.get(i.id), early = before.get(i.id)
+    steps.delete(i.id); before.delete(i.id)
     if (i.type === 'agentMessage') { if (i.text.trim()) host.item(agent, { id: i.id, kind: 'say', text: plain(i.text), cat: 'chat', sent: estimate(i.text), end: Date.now() }); return }
     if (i.type === 'contextCompaction') { host.item(agent, { id: i.id, kind: 'note', text: 'Codex summarized the conversation to make room', cat: 'chat', end: Date.now() }); return }
     if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
@@ -125,6 +131,11 @@ export function startCodex(o: RunOptions, host: Host): Run {
       let was: string | null = null
       if (c.kind.type === 'update') was = (await beforeDiff(o.dir, to, c.diff).catch(() => null)) ?? 'unknown'
       else if (c.kind.type === 'delete') was = (await git(o.dir, ['hash-object', '-w', '--stdin', '--no-filters'], { input: c.diff })).trim()
+      else {
+        // Codex calls a file new even when it replaces one.
+        const was0 = early?.get(c.path) ?? null, now = peek(path.resolve(o.dir, to))
+        was = was0 === null ? null : !now?.equals(was0) ? (await git(o.dir, ['hash-object', '-w', '--stdin', '--no-filters'], { input: was0 })).trim() : await host.had(to)
+      }
       if (to !== file) { host.edited(agent, file, was, null); host.edited(agent, to, null, after) } else host.edited(agent, file, was, after)
     }
     const output = i.type === 'commandExecution' ? plain(i.aggregatedOutput ?? '') : i.type === 'mcpToolCall' ? JSON.stringify(i.result ?? i.error ?? '') : ''
@@ -135,13 +146,19 @@ export function startCodex(o: RunOptions, host: Host): Run {
     const agent = p?.threadId ? agentOf(p.threadId) : 'main'
     if (stopping || held.has(agent)) return m.endsWith('requestApproval') ? { decision: 'cancel' } : Promise.reject(new Error('stopped'))
     if (m === 'item/commandExecution/requestApproval') {
-      const a = await host.ask({ agent, kind: 'command', title: 'Run this command?', body: reveal(unwrap(p.command ?? '')), reason: p.reason ?? undefined, canAlways: !p.availableDecisions || p.availableDecisions.includes('acceptForSession') })
+      const cwd = typeof p.cwd === 'string' ? p.cwd : undefined, away = cwd !== undefined && !inside(o.dir, cwd), net = p.networkApprovalContext, extra = p.additionalPermissions
+      const reason = [
+        cwd !== undefined && path.resolve(cwd) !== path.resolve(o.dir) ? `Runs in ${reveal(cwd)}${away ? ', outside the session folder' : ''}.` : '',
+        net ? `Wants to reach ${reveal([net.protocol, net.host].filter(Boolean).join('://'))}.` : '',
+        extra ? `Wants more access: ${reveal(oneLine(JSON.stringify(extra), 600))}` : '', p.reason ?? '',
+      ].filter(Boolean).join(' ')
+      const a = await host.ask({ agent, kind: 'command', title: away ? 'Run this command outside the session folder?' : net && !p.command ? 'Allow this network access?' : 'Run this command?', body: reveal(unwrap(p.command ?? '')) || reason, reason: reason || undefined, risky: away || !!extra, canAlways: !away && !extra && (!p.availableDecisions || p.availableDecisions.includes('acceptForSession')) })
       return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
     }
     if (m === 'item/fileChange/requestApproval') {
       const list = files.get(p.itemId) ?? []
-      if (list.length && !p.grantRoot && list.every((c) => inside(o.dir, c.path))) return { decision: 'accept' }
-      const a = await host.ask({ agent, kind: 'tool', title: 'Change files outside the session folder?', body: list.map((c) => c.path).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
+      if (list.length && !p.grantRoot && list.every((c) => inside(o.dir, c.path) && (!c.kind.move_path || inside(o.dir, c.kind.move_path)))) return { decision: 'accept' }
+      const a = await host.ask({ agent, kind: 'tool', title: 'Change files outside the session folder?', body: list.map((c) => reveal(c.kind.move_path ? `${c.path}\nmoved to ${c.kind.move_path}` : c.path)).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
       return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
     }
     if (m === 'item/tool/requestUserInput') {
@@ -158,10 +175,10 @@ export function startCodex(o: RunOptions, host: Host): Run {
   return {
     send: (t) => go('main', t),
     tell(agent, t) { go(agent, t); return 'now' },
-    hold(agent) { held.add(agent); void ready.then(() => interrupt(threadOf(agent))) },
-    release(agent, t) { if (!held.delete(agent)) return; go(agent, t || 'Continue where you left off.') },
-    async stopAgent(agent) { held.delete(agent); stopped.add(agent); await interrupt(threadOf(agent)); host.state(agent, 'stopped', 'Stopped by you') },
-    async stop() { if (stopping) return; stopping = true; if (rpc.child.pid && rpc.child.exitCode === null && rpc.child.signalCode === null) await endTree(rpc.child.pid) },
+    hold(agent) { held.add(agent); host.unask(agent); void ready.then(() => { const t = threadOf(agent); if (held.has(agent) && turns.has(t)) { cut.add(agent); void interrupt(t) } }).catch(() => {}) },
+    release(agent, t) { if (!held.delete(agent)) return; if (cut.delete(agent) || t) go(agent, t || 'Continue where you left off.') },
+    async stopAgent(agent) { held.delete(agent); cut.delete(agent); stopped.add(agent); await interrupt(threadOf(agent)); host.state(agent, 'stopped', 'Stopped by you') },
+    async stop() { if (stopping) return true; stopping = true; return !rpc.child.pid || rpc.child.exitCode !== null || rpc.child.signalCode !== null || endTree(rpc.child.pid) },
   }
 }
 

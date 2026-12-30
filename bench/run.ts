@@ -16,7 +16,7 @@ import { pick } from '../src/shared/picker.ts'
 import { DEFAULTS, type Savings } from '../src/shared/settings.ts'
 import { sessionCode, type SessionState } from '../src/shared/state.ts'
 import { check, make, SKILLS } from './fixture.ts'
-import { read, SAVINGS, summary, type Row } from './summary.ts'
+import { code, read, SAVINGS, summary, type Row } from './summary.ts'
 import { TASKS, type Task } from './tasks.ts'
 
 const HELP = `Usage: pnpm bench --agent claude|codex --model NAME [options]
@@ -38,7 +38,8 @@ export function savingsFor(name: string): Savings {
   return { pick: on('pick'), trim: on('trim'), loop: on('loop'), handover: false }
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const used = (s: SessionState) => s.agents.reduce((n, a) => n + weighted(a.usage), 0)
+/** The agent program's own count when it gave one. Otherwise the sum of what each agent reported. */
+const used = (s: SessionState) => { const e = s.agents[0]!.usage.exact; return e ? weighted(e) : s.agents.reduce((n, a) => n + weighted(a.usage), 0) }
 
 /** Does what a person who always takes the first suggestion would do. */
 export async function attend(m: Manager, id: string, deadline: number): Promise<{ note?: string; holds: number }> {
@@ -82,10 +83,11 @@ async function main() {
   const agent = v.agent, names = v.savings!.split(','), chosen = v.tasks?.split(','), dir = path.join(import.meta.dirname, 'results')
   names.forEach(savingsFor)
   const unknown = chosen?.filter((t) => !TASKS.some((x) => x.id === t)); if (unknown?.length) throw new Error(`There is no task called ${unknown.join(', ')}.`)
-  const have = new Set(read(dir).filter((r) => r.agent === agent && r.model === v.model).map((r) => `${r.task} ${r.run} ${r.savings}`))
-  // Settings take turns, so a slow hour or a changed model affects all of them alike.
+  const now = code(), have = new Set(read(dir).filter((r) => r.agent === agent && r.model === v.model && r.code === now).map((r) => `${r.task} ${r.run} ${r.savings}`))
+  // Settings take turns, so a slow hour or a changed model affects all of them alike. The order rotates, because a
+  // later run can profit from what an earlier one left in the provider's prompt cache.
   const plans: Plan[] = []
-  for (let run = 1; run <= +v.runs!; run++) for (const task of TASKS) for (const savings of names) if ((!chosen || chosen.includes(task.id)) && !have.has(`${task.id} ${run} ${savings}`)) plans.push({ agent, model: v.model, savings, run, task, minutes: +v.minutes! })
+  for (let run = 1; run <= +v.runs!; run++) for (const [n, task] of TASKS.entries()) for (const savings of names.map((_, i) => names[(i + n + run) % names.length]!)) if ((!chosen || chosen.includes(task.id)) && !have.has(`${task.id} ${run} ${savings}`)) plans.push({ agent, model: v.model, savings, run, task, minutes: +v.minutes! })
   console.log(`${plans.length} runs to do with ${agent}${v.model ? ` and ${v.model}` : ''}, ${have.size} already done. Stops after ${tokens(+v.max!)} cost-weighted tokens.`)
   if (!v.yes) { console.log('Nothing was started. Add --yes to start. This uses your plan or API key.'); return }
   const info = await inspect(agent, undefined, false)
@@ -99,9 +101,9 @@ async function main() {
     console.log(`${i + 1}/${plans.length} ${p.task.id} #${p.run} ${p.savings}: ${row.pass ? 'pass' : 'FAIL'}, ${tokens(row.tokens)}${row.note ? `, ${row.note}` : ''}`)
     // A run the agent never had a fair chance at says nothing about vain, so it is not kept.
     if (fault) { console.log(`Stopped: ${fault}. Start the same command again to go on.`); process.exitCode = 1; break }
-    fs.appendFileSync(file, JSON.stringify(row) + '\n')
+    fs.appendFileSync(file, JSON.stringify({ ...row, code: now }) + '\n')
     if (sum >= +v.max!) { console.log(`Stopped at ${tokens(sum)} cost-weighted tokens. Start the same command again to go on.`); break }
   }
-  for (const [k, s] of Object.entries(summary(read(dir)))) console.log(`${k}: ${s.passed} of ${s.of} passed, ${s.before} without. ${s.fewer}% fewer tokens.`)
+  for (const [k, s] of Object.entries(summary(read(dir).filter((r) => r.code === now)))) console.log(`${k}: ${s.passed} of ${s.of} passed, ${s.before} without. ${s.fewer}% fewer tokens.`)
 }
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(import.meta.filename)) await main()

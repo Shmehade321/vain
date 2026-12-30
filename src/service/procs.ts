@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { run } from './exec.ts'
 
-export interface P { pid: number; ppid: number; cpu: number; memory: number; start: string; args: string }
+export interface P { pid: number; ppid: number; cpu: number; memory: number; start: string; /** Start time as a number, on Windows. */ at?: number; args: string }
 
 /** Reads `ps -axo pid=,ppid=,pcpu=,rss=,lstart=,command=` from macOS or Linux. */
 export function parsePs(text: string): P[] {
@@ -17,21 +17,27 @@ export function parsePs(text: string): P[] {
 export function parseWindows(json: string): P[] {
   let v: unknown
   try { v = JSON.parse(json) } catch { return [] }
-  return (Array.isArray(v) ? v : [v]).filter((x) => x && typeof x.ProcessId === 'number').map((x) => ({ pid: x.ProcessId, ppid: x.ParentProcessId, cpu: 0, memory: Number(x.WorkingSetSize) || 0, start: String(x.CreationDate ?? ''), args: String(x.CommandLine ?? x.Name ?? '') }))
+  return (Array.isArray(v) ? v : [v]).filter((x) => x && typeof x.ProcessId === 'number').map((x) => ({ pid: x.ProcessId, ppid: x.ParentProcessId, cpu: 0, memory: Number(x.WorkingSetSize) || 0, start: String(x.CreationDate ?? ''), at: Number(x.CreationDate) || undefined, args: String(x.CommandLine ?? x.Name ?? '') }))
 }
 const PSH = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,@{n='CreationDate';e={$_.CreationDate.ToFileTimeUtc().ToString()}},CommandLine,Name | ConvertTo-Json -Compress"
 
+/** Every process on the computer. Throws when the system does not answer, because "none" is never true. */
 export async function all(): Promise<P[]> {
-  if (process.platform === 'win32') return parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: 15_000 })).out)
-  return parsePs((await run('ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,lstart=,command='], { timeout: 10_000, env: { ...process.env, LC_ALL: 'C', COLUMNS: '4000' } })).out)
+  const list = process.platform === 'win32' ? parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: 15_000 })).out)
+    : parsePs((await run('ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,lstart=,command='], { timeout: 10_000, env: { ...process.env, LC_ALL: 'C', COLUMNS: '4000' } })).out)
+  if (!list.length) throw new Error('The list of running programs is empty')
+  return list
 }
 
-/** A process and everything under it, parents first. */
+/**
+ * A process and everything under it, parents first. Windows keeps the id of a parent that has ended and gives it to
+ * other programs, so there a child that is older than its parent is not a child.
+ */
 export function tree(list: P[], root: number): P[] {
   const kids = new Map<number, P[]>()
   for (const p of list) if (p.pid !== p.ppid) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p])
   const out = list.filter((p) => p.pid === root)
-  for (let i = 0; i < out.length; i++) for (const c of kids.get(out[i]!.pid) ?? []) if (!out.includes(c)) out.push(c)
+  for (let i = 0; i < out.length; i++) for (const c of kids.get(out[i]!.pid) ?? []) if (!out.includes(c) && !(c.at && out[i]!.at && c.at < out[i]!.at!)) out.push(c)
   return out
 }
 
@@ -44,14 +50,24 @@ export async function end(marks: Mark[], list?: P[]): Promise<number> {
   for (const m of marks) if (m.pid !== process.pid && now.get(m.pid) === m.start) { try { process.kill(m.pid, 'SIGKILL'); n++ } catch { /* already gone */ } }
   return n
 }
-/** Ends a process and everything it started. */
-export async function endTree(pid: number, also: Mark[] = []): Promise<void> {
-  const list = await all()
-  const t = tree(list, pid)
-  await end([...t, ...also], list)
-  // Something may have started while the list was read.
-  const again = await all()
-  await end(t.flatMap((p) => tree(again, p.pid)), again)
+/**
+ * Ends a process that is known to run, and everything it started. The process itself is ended even when the system
+ * cannot list the others; then the answer is false.
+ */
+export async function endTree(pid: number): Promise<boolean> {
+  try {
+    const list = await all(), t = tree(list, pid)
+    await end(t, list)
+    // Something may have started while the list was read.
+    const again = await all()
+    await end(t.flatMap((p) => tree(again.filter((x) => x.pid !== p.pid || x.start === p.start), p.pid)), again)
+    return true
+  } catch (e) {
+    console.error('listing processes failed', e)
+    const swept = process.platform === 'win32' && (await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { timeout: 10_000 }).then((r) => r.code === 0, () => false))
+    try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
+    return swept
+  }
 }
 
 /** Free and total memory. macOS keeps little memory "free", so there vain asks the system whether it is under pressure. */

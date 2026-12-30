@@ -7,7 +7,7 @@ import { privateDir, safeId } from './paths.ts'
 /** Keeps each session as an append-only list of events, one JSON object per line. */
 export class Store {
   readonly sessions = new Map<string, SessionState>()
-  readonly broken: { id: string; error: string }[] = []
+  readonly broken: { id: string; error: string; usable?: boolean }[] = []
   private files = new Map<string, number>()
   secrets: () => string[] = () => []
 
@@ -31,7 +31,17 @@ export class Store {
     // A crash can leave half a line. Drop it so the next event starts cleanly.
     if (end < raw.length) fs.truncateSync(file, end)
     let s: SessionState | undefined
-    for (const line of raw.subarray(0, end).toString('utf8').split('\n')) if (line) s = reduce(s, JSON.parse(line) as VainEvent)
+    const good: string[] = []
+    let bad = 0
+    for (const line of raw.subarray(0, end).toString('utf8').split('\n')) if (line) {
+      try { s = reduce(s, JSON.parse(line) as VainEvent); good.push(line) } catch (e) { if (!s) throw e; bad++ }
+    }
+    if (s?.archived) { this.forget(id); return undefined }
+    if (bad) {
+      // Keep the damaged file for whoever wants to look, and go on with what could be read.
+      fs.copyFileSync(file, `${file}.damaged`); fs.writeFileSync(file, good.join('\n') + '\n', { mode: 0o600 })
+      this.broken.push({ id, error: `${bad} damaged ${bad === 1 ? 'line' : 'lines'}`, usable: true })
+    }
     return s
   }
 
@@ -42,12 +52,23 @@ export class Store {
     const cur = this.sessions.get(id)
     const line = this.redact(JSON.stringify({ ...body, seq: (cur?.seq ?? 0) + 1, t: Date.now() }))
     const event = JSON.parse(line) as VainEvent
+    // Its history is deleted. A late event must not bring the folder back.
+    if (cur?.archived) return event
     const next = reduce(cur, event)
     let fd = this.files.get(id)
     if (fd === undefined) { privateDir(this.sessionDir(id)); fd = fs.openSync(path.join(this.sessionDir(id), 'events.jsonl'), 'a', 0o600); this.files.set(id, fd) }
-    fs.writeSync(fd, line + '\n')
+    const b = Buffer.from(line + '\n'), at = fs.fstatSync(fd).size
+    // A full disk can take half a line. Take it back, or the next event would be glued to it.
+    try { for (let n = 0; n < b.length; ) n += fs.writeSync(fd, b, n) } catch (e) { try { fs.ftruncateSync(fd, at) } catch { /* the original problem says more */ } throw e }
     this.sessions.set(id, next)
     return event
+  }
+
+  /** Deletes everything stored about a session. */
+  forget(id: string) {
+    const fd = this.files.get(id)
+    if (fd !== undefined) { fs.closeSync(fd); this.files.delete(id) }
+    fs.rmSync(this.sessionDir(id), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
   }
 
   saveOutput(id: string, item: string, text: string): string {

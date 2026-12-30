@@ -7,6 +7,8 @@ import { agentGlyph, Button, COL, Glyph, INK, Switch } from './bits.tsx'
 import { app, attempt, bridge, call, set, type Tab, toast } from './store.ts'
 
 const inUse = (a: SessionState['agents'][number]) => a.usage.context
+/** How long an agent that should be working has shown nothing new, once that is long enough to mention. */
+export function quietFor(a: SessionState['agents'][number], now: number): number | undefined { const last = a.items.at(-1), t = now - (last?.end ?? last?.t ?? a.from); return a.code === 'work' && t > app.settings.quietSeconds * 1000 ? t : undefined }
 export function Activity({ s, now, openAgent }: { s: SessionState; now: number; openAgent: (id: string) => void }) {
   const procs = app.procs.filter((p) => p.session === s.id), live = procs.filter((p) => p.state === 'running'), main = s.agents[0]!, subs = s.agents.slice(1)
   const pct = main.usage.window ? Math.round((main.usage.context / main.usage.window) * 100) : undefined
@@ -23,9 +25,9 @@ export function Activity({ s, now, openAgent }: { s: SessionState; now: number; 
       {app.tab === 'Subagents' && <>
         <p class="hint">{subs.length ? `${running(s)} of ${subs.length} working` : 'No subagents yet. They appear here when the agent splits up its work.'}</p>
         {[...subs].sort((a, b) => Number(b.code === 'held') - Number(a.code === 'held') || Number(b.code === 'work') - Number(a.code === 'work') || b.from - a.from).map((a) => {
-          const g = agentGlyph(a.code), quiet = a.code === 'work' && now - (a.items.at(-1)?.end ?? a.items.at(-1)?.t ?? a.from) > app.settings.quietSeconds * 1000
+          const g = agentGlyph(a.code), quiet = quietFor(a, now)
           return <section class="row" key={a.id}><div><Glyph g={g} /><h3>{a.name}</h3><span class="num">{inUse(a) ? `${tokens(inUse(a))}, ` : ''}{clock((a.to ?? now) - a.from)}</span></div>
-            <div class="sub"><span style={{ color: quiet ? 'var(--need)' : INK[g] }}>{quiet ? `Quiet for ${clock(now - (a.items.at(-1)?.end ?? a.items.at(-1)?.t ?? a.from))}: ${a.now}` : a.now}</span><Button aria-label={`Open ${a.name}`} onClick={() => openAgent(a.id)}>Open</Button>{['work', 'held', 'paused'].includes(a.code) && <Button aria-label={`Stop ${a.name}`} onClick={() => void attempt(() => call('agent.stop', { id: s.id, agent: a.id }))}>Stop</Button>}</div></section>
+            <div class="sub"><span style={{ color: quiet ? 'var(--need)' : INK[g] }}>{quiet ? `Quiet for ${clock(quiet)}: ${a.now}` : a.now}</span><Button aria-label={`Open ${a.name}`} onClick={() => openAgent(a.id)}>Open</Button>{['work', 'held', 'paused'].includes(a.code) && <Button aria-label={`Stop ${a.name}`} onClick={() => void attempt(() => call('agent.stop', { id: s.id, agent: a.id }))}>Stop</Button>}</div></section>
         })}
         <h2>Background processes</h2>
       </>}
@@ -63,7 +65,7 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
   return <>
     <p class="hint">{main.usage.context ? `${tokens(main.usage.context)} tokens in the main conversation${pct !== undefined ? `, ${pct}% of the model's ${tokens(main.usage.window!)}` : ''}` : 'The agent has not reported its use yet.'}</p>
     {main.usage.context > 0 && <section aria-label="What fills the context">{rows.map(([n, v, c]) => <div class="bar" key={n}><div><span>{n}</span><span class="num">about {tokens(v)}</span></div><div aria-hidden="true"><div style={{ width: `${(v / top) * 100}%`, background: c }} /></div></div>)}</section>}
-    <p class="hint">{[saved ? `Trimming kept about ${tokens(saved)} tokens out.` : '', used ? `All agents together used ${tokens(used)} cost-weighted tokens${main.usage.cost && app.settings.auth[s.agent] === 'key' ? `, about $${main.usage.cost.toFixed(2)}` : ''}.` : ''].filter(Boolean).join(' ')}</p>
+    <p class="hint">{[saved ? `Trimming kept about ${tokens(saved)} tokens out.` : '', used ? `All agents together used about ${tokens(used)} cost-weighted tokens${main.usage.cost && app.settings.auth[s.agent] === 'key' ? `, about $${main.usage.cost.toFixed(2)}` : ''}.` : ''].filter(Boolean).join(' ')}</p>
     {main.items.length > 1 && <><h2>New conversation</h2>
       {draft === undefined ? <div class="acts"><Button kind="line" disabled={!idle || busy} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.handover', { id: s.id })); setBusy(false); if (r) setDraft(r.text) }}>Prepare a handover</Button><span class="hint">{idle ? 'Keeps the files, drops the long history.' : 'Available when the agents are not working.'}</span></div>
         : <><textarea class="handover" rows={12} aria-label="Handover for the new conversation" value={draft} onInput={(e) => setDraft(e.currentTarget.value)} /><div class="acts"><Button kind="go" disabled={!draft.trim() || busy} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.fresh', { id: s.id, text: draft })); setBusy(false); if (r !== undefined) setDraft(undefined) }}>Start new conversation</Button><Button kind="line" onClick={() => setDraft(undefined)}>Cancel</Button></div></>}</>}
@@ -75,8 +77,9 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
 
 const MARK = { added: 'New', changed: '', deleted: 'Deleted', renamed: 'Renamed' }
 function Changes({ s }: { s: SessionState }) {
-  const [files, setFiles] = useState<FileDiff[]>(), [message, setMessage] = useState(s.title), [done, setDone] = useState<{ branch: string; merge: string }>(), [sure, setSure] = useState<string>(), [busy, setBusy] = useState(false)
+  const [files, setFiles] = useState<FileDiff[]>(), [message, setMessage] = useState(s.title), [done, setDone] = useState<{ branch: string; merge: string }>(), [sure, setSure] = useState<string>(), [busy, setBusy] = useState(false), [include, setInclude] = useState<string[]>([])
   useEffect(() => { let on = true; const t = setTimeout(() => void attempt(async () => { const f = await call('session.changes', { id: s.id }); if (on) setFiles(f) }), files ? 400 : 0); return () => { on = false; clearTimeout(t) } }, [s.id, s.snapshot.n])
+  const skipped = s.snapshot.skipped ?? [], some = !!files && (files.length > 0 || skipped.length > 0)
   const c = sessionCode(s), idle = c === 'ready' || c === 'stopped' || c === 'failed'
   const archive = async (force: boolean) => { setBusy(true); try { await call('session.archive', { id: s.id, force }); toast('Archived. The branch is still in your repository.') } catch (e) { if ((e as { code: string }).code === 'uncommitted') setSure((e as Error).message); else toast((e as Error).message, true) } setBusy(false) }
   const committed = s.committed && !!done
@@ -84,11 +87,13 @@ function Changes({ s }: { s: SessionState }) {
     <p class="hint">{files === undefined ? 'Loading' : files.length ? `${plural(files.length, 'file')} changed since the start, on ${s.branch}` : 'No files changed yet.'}</p>
     {files?.map((f) => <details class="file" key={f.path} open={files.length <= 6}><summary><span class="mono">{f.old ? `${f.old} to ` : ''}{f.path}</span>{MARK[f.status] && <span>{MARK[f.status]}</span>}{f.binary ? <span>Binary</span> : <><span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></>}</summary>
       <div class="diff" tabIndex={0} role="region" aria-label={`Changes in ${f.path}`}>{f.hunks.split('\n').slice(0, 800).map((l, i) => <div key={i} class={l[0] === '+' ? 'plus' : l[0] === '-' ? 'minus' : l[0] === '@' ? 'at' : ''}>{l || ' '}</div>)}{(f.cut || f.hunks.split('\n').length > 800) && <div class="at">The rest is not shown. Open the file in your editor.</div>}</div></details>)}
-    {files && files.length > 0 && !committed && <div class="finish"><input type="text" aria-label="Commit message" value={message} onInput={(e) => setMessage(e.currentTarget.value)} /><Button kind="go" disabled={!idle || busy || !message.trim() || !!s.committed} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.commit', { id: s.id, message })); setBusy(false); if (r) setDone(r) }}>Commit</Button></div>}
-    {files && files.length > 0 && !idle && <p class="hint">You can commit when the agents have finished.</p>}
+    {skipped.length > 0 && <fieldset class="skipped"><legend>Left out of the commit</legend><p class="hint">These look like secrets, are over 5 MB, or are Git repositories of their own. Vain cannot restore them. Tick what you want to commit.</p>
+      {skipped.slice(0, 50).map((f) => <label class="option" key={f}><input type="checkbox" disabled={f.endsWith('/')} checked={include.includes(f)} onChange={() => setInclude(include.includes(f) ? include.filter((x) => x !== f) : [...include, f])} /><span class="mono">{f}</span></label>)}{skipped.length > 50 && <p class="hint">And {skipped.length - 50} more.</p>}</fieldset>}
+    {some && !committed && <div class="finish"><input type="text" aria-label="Commit message" value={message} onInput={(e) => setMessage(e.currentTarget.value)} /><Button kind="go" disabled={!idle || busy || !message.trim() || !!s.committed || (!files.length && !include.length)} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.commit', { id: s.id, message, include })); setBusy(false); if (r) setDone(r) }}>Commit</Button></div>}
+    {some && !idle && <p class="hint">You can commit when the agents have finished.</p>}
     {(committed || (s.committed && !done)) && <div class="card"><h3>Committed to {s.branch}</h3><p>To bring it into {s.baseBranch}, run this in your repository:</p><pre class="code" tabIndex={0}>git merge {s.branch}</pre><div class="acts"><Button kind="line" onClick={() => { void bridge.copy(`git merge ${s.branch}`); toast('Copied.') }}>Copy command</Button></div></div>}
     <h2>Finish</h2>
-    {sure ? <div class="card need"><p>{sure}</p><div class="acts"><Button kind="line" disabled={busy} onClick={() => void archive(true)}>Delete them and archive</Button><Button kind="go" onClick={() => setSure(undefined)}>Keep the session</Button></div></div>
-      : <div class="acts"><Button kind="line" disabled={busy} onClick={() => void archive(false)}>Archive session</Button><span class="hint">Removes its folder and keeps the branch.</span></div>}
+    {sure ? <div class="card need"><p>{sure}</p><div class="acts"><Button kind="line" disabled={busy} onClick={() => void archive(true)}>Archive anyway</Button><Button kind="go" onClick={() => setSure(undefined)}>Keep the session</Button></div></div>
+      : <div class="acts"><Button kind="line" disabled={busy} onClick={() => void archive(false)}>Archive session</Button><span class="hint">Deletes its folder and history. Keeps the branch.</span></div>}
   </>
 }

@@ -2,6 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import readline from 'node:readline'
 import { direct } from '../find.ts'
 
+/**
+ * Tells Codex whether a repository's own settings count. Without this, Codex notes the folder as trusted in the
+ * person's configuration as soon as a session starts there.
+ */
+export const trust = (allowed: boolean, ...dirs: string[]) => `projects={${[...new Set(dirs)].map((d) => `${JSON.stringify(d)}={trust_level="${allowed ? 'trusted' : 'untrusted'}"}`).join(',')}}`
+
 type Msg = { id?: number | string; method?: string; params?: any; result?: any; error?: { message: string; code?: number } }
 /** Talks to `codex app-server`: one JSON object per line, in both directions. */
 export class Rpc {
@@ -9,9 +15,9 @@ export class Rpc {
   stderr = ''
   private n = 0
   private waiting = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>()
-  constructor(program: string, env: Record<string, string>, cwd: string, private on: { note(m: string, p: any): void; ask(m: string, p: any): Promise<unknown>; exit(code: number | null, signal: string | null, err?: string): void }) {
+  constructor(program: string, env: Record<string, string>, cwd: string, settings: string[], private on: { note(m: string, p: any): void; ask(m: string, p: any): Promise<unknown>; exit(code: number | null, signal: string | null, err?: string): void }) {
     const d = direct(program, env)
-    this.child = spawn(d.cmd, [...d.args, 'app-server'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    this.child = spawn(d.cmd, [...d.args, ...settings.flatMap((s) => ['-c', s]), 'app-server'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child.stderr!.on('data', (b: Buffer) => { this.stderr = (this.stderr + b.toString('utf8')).slice(-20_000) })
     this.child.stdin!.on('error', () => {})
     const gone = (code: number | null, signal: string | null, err?: string) => { for (const w of this.waiting.values()) w.no(new Error('Codex closed')); this.waiting.clear(); on.exit(code, signal, err) }

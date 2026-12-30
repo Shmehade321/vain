@@ -1,11 +1,11 @@
 import { build } from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
-import { read, summary } from '../bench/summary.ts'
+import { code, read, summary } from '../bench/summary.ts'
 
 const dev = process.argv.includes('--dev'), { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 fs.rmSync('dist', { recursive: true, force: true })
-const shared = { bundle: true, minify: !dev, sourcemap: dev, logLevel: 'warning', legalComments: 'none', define: { __VERSION__: JSON.stringify(version), __BENCH__: JSON.stringify(summary(read('bench/results'))), 'process.env.NODE_ENV': '"production"' } }
+const shared = { bundle: true, minify: !dev, sourcemap: dev, logLevel: 'warning', legalComments: 'none', define: { __VERSION__: JSON.stringify(version), __BENCH__: JSON.stringify(summary(read('bench/results').filter((r) => r.code === code()))), 'process.env.NODE_ENV': '"production"' } }
 const banner = { js: "import{createRequire as __r}from'node:module';const require=__r(import.meta.url);" }
 await Promise.all([
   build({ ...shared, entryPoints: ['src/service/main.ts'], outfile: 'dist/service/main.mjs', platform: 'node', format: 'esm', target: 'node24', banner }),

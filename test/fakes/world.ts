@@ -5,7 +5,9 @@ import path from 'node:path'
 
 /** A temporary home folder, data folder and repository. The real programs run in it, away from the developer's own settings. */
 export function world(name: string) {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(process.env.VAIN_TEST_DIR ?? path.join(os.homedir(), '.cache'), `vain ${name}-`)))
+  // Not in the temporary folder: the agents treat that one as always writable.
+  const under = process.env.VAIN_TEST_DIR ?? path.join(os.homedir(), '.cache'); fs.mkdirSync(under, { recursive: true })
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(under, `vain ${name}-`)))
   const home = path.join(base, 'home'), data = path.join(base, 'data'), repo = path.join(base, 'shop repo')
   for (const d of [home, data, repo, path.join(home, '.codex')]) fs.mkdirSync(d, { recursive: true })
   const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' })

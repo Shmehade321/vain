@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, test } from 'vitest'
 import type { Edit } from '../../src/shared/events.ts'
-import { addWorktree, changes, checkRepo, commit, hashFile, removeWorktree, Snapshots, uncommitted, undoEdits } from '../../src/service/git.ts'
+import { addWorktree, atRisk, changes, checkRepo, commit, hashFile, removeWorktree, Snapshots, uncommitted, undoEdits } from '../../src/service/git.ts'
 
 let tmp: string, repo: string, dir: string
 const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8' })
@@ -33,7 +33,8 @@ describe('checkRepo', () => {
 describe('snapshots', () => {
   test('do not touch the branch, index or status', async () => {
     const s = await start(); const head = g(dir, 'rev-parse', 'HEAD')
-    put('a.txt', 'one\n'); put('nö "quote" file.txt', 'hi\n'); put('*.txt', 'star\n')
+    const [odd, star] = process.platform === 'win32' ? ['nö file.txt', '[a].txt'] : ['nö "quote" file.txt', '*.txt']
+    put('a.txt', 'one\n'); put(odd!, 'hi\n'); put(star!, 'star\n')
     expect(await s.take('step')).toMatchObject({ n: 1, files: 3, plus: 2, minus: 1 })
     expect(g(dir, 'rev-parse', 'HEAD')).toBe(head); expect(g(dir, 'diff', '--cached')).toBe(''); expect(await uncommitted(dir)).toBe(3)
     expect(await s.take('again')).toBeNull()
@@ -87,6 +88,24 @@ test('commit goes to the session branch only', async () => {
   await start(); put('c.txt', 'c')
   expect(await commit(dir, 'Add c')).toMatchObject({ branch: 'vain/x' }); expect(g(repo, 'log', '--oneline', 'main').trim().split('\n')).toHaveLength(1)
   await expect(commit(dir, 'x')).rejects.toMatchObject({ code: 'nothing' })
+})
+test('leaves out nested repositories, secrets and huge files, and says which', async () => {
+  const s = await start(); put('c.txt', 'c'); put('.env', 'TOKEN=1'); put('sub/x.txt', 'x'); g(path.join(dir, 'sub'), 'init', '-q')
+  const snap = await s.take('x'); expect(snap).toMatchObject({ files: 1 }); expect(snap!.skipped.sort()).toEqual(['.env', 'sub/'])
+  expect(await s.had('.env')).toBe('unknown'); expect(await s.had('new.txt')).toBeNull(); expect(await s.had('a.txt')).toMatch(/^[0-9a-f]{40}$/)
+})
+test('a commit holds what was shown, and a left-out file only when it was chosen', async () => {
+  await start(); put('c.txt', 'c'); put('.env', 'TOKEN=1'); put('id.pem', 'k'); g(dir, 'add', '-f', '.env')
+  await commit(dir, 'one', ['id.pem'], ['.env', 'id.pem']); expect(g(dir, 'show', '--name-only', '--format=').trim().split('\n')).toEqual(['c.txt', 'id.pem'])
+})
+test('an undo that cannot read an old version changes nothing for that file', async () => {
+  await start(); put('a.txt', 'new\n'); const after = await hashFile(dir, 'a.txt')
+  expect(await undoEdits(dir, [{ path: 'a.txt', before: 'unknown', after }])).toEqual({ restored: [], left: ['a.txt'] }); expect(get('a.txt')).toBe('new\n')
+})
+test('knows what archiving would lose', async () => {
+  await start(); put('node_modules/x', 'x'); put('.gitignore', 'node_modules\nlocal.db\n'); put('local.db', 'data'); await commit(dir, 'ignore')
+  expect(await atRisk(dir, 'vain/x')).toEqual({ files: 0, commits: 0, ignored: ['local.db'] })
+  g(dir, 'checkout', '-q', '--detach'); put('c.txt', 'c'); await commit(dir, 'loose'); expect(await atRisk(dir, 'vain/x')).toMatchObject({ commits: 1 })
 })
 test('a refusing hook is reported', async () => {
   await start(); fs.writeFileSync(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\necho lint failed >&2\nexit 1\n', { mode: 0o755 }); put('c.txt', 'c')

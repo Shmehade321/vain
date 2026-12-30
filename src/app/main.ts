@@ -29,7 +29,7 @@ function launch() {
 async function attach(first = true): Promise<void> {
   if (first) setLink({ state: 'connecting' })
   let c = await connect(dir)
-  if (!c) { launch(); for (let i = 0; i < 100 && !c; i++) { await new Promise((r) => setTimeout(r, 100)); c = await connect(dir) } }
+  if (!c) { launch(); for (let i = 0; i < 300 && !c; i++) { await new Promise((r) => setTimeout(r, 100)); c = await connect(dir) } }
   if (!c) return setLink({ state: 'failed', message: `Vain's background service did not start. The reason may be in ${path.join(dir, 'service.log')}.` })
   const old = c.ready.version !== __VERSION__
   if (old && !c.ready.working) { await replace(c); return }

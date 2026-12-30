@@ -4,6 +4,7 @@ import type { Setup } from '../shared/events.ts'
 import { run, type Ran } from './exec.ts'
 import { git } from './git.ts'
 import { inside } from './paths.ts'
+import { endTree } from './procs.ts'
 
 const COPY = /(^|\/)(\.env(\.[^/]+)?|\.claude\/settings\.local\.json)$/
 const LOCK: [string, string][] = [['pnpm-lock.yaml', 'pnpm install --prefer-offline'], ['bun.lock', 'bun install'], ['bun.lockb', 'bun install'], ['yarn.lock', 'yarn install'], ['package-lock.json', 'npm ci --prefer-offline'], ['uv.lock', 'uv sync'], ['poetry.lock', 'poetry install'], ['Gemfile.lock', 'bundle install']]
@@ -24,7 +25,7 @@ export function copyFiles(root: string, dir: string, files: string[]) {
   }
 }
 
-export function runSetup(dir: string, command: string, env: Record<string, string>): Promise<Ran> {
+export function runSetup(dir: string, command: string, env: Record<string, string>, started?: (pid: number) => void): Promise<Ran> {
   const win = process.platform === 'win32'
-  return run(win ? (env.ComSpec ?? 'cmd.exe') : '/bin/sh', win ? ['/d', '/s', '/c', command] : ['-c', command], { cwd: dir, env: { ...env, CI: '1' }, timeout: 900_000 })
+  return run(win ? (env.ComSpec ?? 'cmd.exe') : '/bin/sh', win ? ['/d', '/s', '/c', `"${command}"`] : ['-c', command], { cwd: dir, env: { ...env, CI: '1' }, timeout: 900_000, verbatim: win, started, kill: endTree })
 }

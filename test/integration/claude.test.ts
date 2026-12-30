@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inspect, loginEnv } from '../../src/service/find.ts'
+import { all } from '../../src/service/procs.ts'
 import { Manager } from '../../src/service/manager.ts'
 import { Store } from '../../src/service/store.ts'
 import type { NewSession } from '../../src/shared/protocol.ts'
@@ -28,6 +28,7 @@ const main = (id: string) => s(id).agents[0]!
 const sub = (id: string) => s(id).agents[1]!
 const finished = (id: string) => until(() => sessionCode(s(id)) === 'ready', 'the session to finish: ' + JSON.stringify(m.store.sessions.get(id)?.agents[0]?.stop))
 const isSub = (b: any) => about(b, 'SUBTASK') && !about(b, 'MAINTASK')
+const nap = (n: number) => new Promise((r) => setTimeout(r, n))
 const results = (b: any) => JSON.stringify(b.messages).split('"tool_result"').length - 1
 /** Without a sandbox on the test machine, approve every command as a person would. */
 const approve = (id: string) => { const t = setInterval(() => { const st = m.store.sessions.get(id); for (const a of st?.asks ?? []) if (a.kind === 'command') m.answer(id, a.id, 'allow') }, 50); return () => clearInterval(t) }
@@ -98,9 +99,9 @@ describe('real Claude Code', () => {
   it('explains a killed agent and continues its conversation', async () => {
     const id = await begin((b) => results(b) ? { text: 'resumed fine' } : { text: 'REMEMBERED', tools: [sh('sleep 60')] }, { approvals: 'ask' }); const stop = approve(id)
     const proc = await until(() => m.procs().find((p) => p.command.includes('sleep 60')), 'the process'); expect(proc).toMatchObject({ state: 'running', kind: 'command' }); expect(proc.memory).toBeGreaterThan(0)
-    const pid = Number(execFileSync('pgrep', ['-f', `resume|${'stream-json'}`], { encoding: 'utf8' }).split('\n').find((p) => { try { return fs.readlinkSync(`/proc/${p}/cwd`) === s(id).dir } catch { return false } }))
+    const pid = (m as any).live.get(id).pid as number
     process.kill(pid, 'SIGKILL'); await until(() => main(id).stop, 'the stop'); expect(main(id).stop).toMatchObject({ cause: 'killed' }); expect(main(id).stop!.proof).toContainEqual({ a: 'Last command', b: 'sleep 60' })
-    await until(() => !execFileSync('ps', ['-axo', 'args'], { encoding: 'utf8' }).split('\n').some((l) => /^sleep 60/.test(l)), 'its command to be ended')
+    await nap(1000); expect((await all()).filter((p) => /^\S*sleep(\.exe"?)? +60/.test(p.args))).toEqual([])
     api.script = (b) => ({ text: JSON.stringify(b).includes('REMEMBERED') ? 'I remember' : 'I forgot' }); await m.resolve(id, 'main', 'resume'); await finished(id); stop(); expect(main(id).items.at(-1)!.text).toBe('I remember')
   })
 

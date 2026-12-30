@@ -5,10 +5,15 @@ import { UserError, type FileDiff } from '../shared/protocol.ts'
 import { run } from './exec.ts'
 import { inside, privateDir } from './paths.ts'
 
-const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }
-for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete (ENV as NodeJS.ProcessEnv)[k]
+let ENV: NodeJS.ProcessEnv = {}
+/** Git runs hooks, filters and signing programs, so it needs the PATH a terminal has. */
+export function useEnv(env: NodeJS.ProcessEnv) {
+  ENV = { ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete ENV[k]
+}
+useEnv(process.env)
 
-export async function git(cwd: string, args: string[], o: { env?: NodeJS.ProcessEnv; input?: string; ok?: number[]; timeout?: number } = {}): Promise<string> {
+export async function git(cwd: string, args: string[], o: { env?: NodeJS.ProcessEnv; input?: string | Buffer; ok?: number[]; timeout?: number } = {}): Promise<string> {
   let r
   try { r = await run('git', ['-c', 'core.quotepath=off', ...args], { cwd, env: { ...ENV, ...o.env }, input: o.input, timeout: o.timeout ?? 60_000 }) }
   catch (e) { throw (e as NodeJS.ErrnoException).code === 'ENOENT' && fs.existsSync(cwd) ? new UserError('Git is not installed, or vain cannot find it. Install it from git-scm.com and try again.', 'nogit') : e }
@@ -40,6 +45,7 @@ export async function addWorktree(root: string, dir: string, branch: string, bas
 
 export async function removeWorktree(root: string, dir: string, id: string) {
   if (fs.existsSync(dir)) await git(root, ['worktree', 'remove', '--force', dir], { timeout: 600_000 }).catch(() => fs.rmSync(dir, { recursive: true, force: true }))
+  if (!fs.existsSync(root)) return // The repository was moved or deleted.
   await git(root, ['worktree', 'prune']).catch(() => {})
   const refs = (await git(root, ['for-each-ref', '--format=%(refname)', `refs/vain/${id}/`])).split('\n').filter(Boolean)
   if (refs.length) await git(root, ['update-ref', '--stdin'], { input: refs.map((r) => `delete ${r}\n`).join('') })
@@ -48,11 +54,19 @@ export async function removeWorktree(root: string, dir: string, id: string) {
 const SECRET = /(^|\/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore)|id_(rsa|ed25519|ecdsa).*|credentials(\.json)?|\.npmrc|\.netrc)$/i
 const BIG = 5e6
 
+/** New files, and which of them vain leaves out until the person decides: secrets, big files and other repositories. */
+async function untracked(dir: string, env: NodeJS.ProcessEnv = {}): Promise<{ add: string[]; skip: string[] }> {
+  const fresh = (await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'], { env })).split('\0').filter(Boolean)
+  const skip = fresh.filter((f) => { try { return f.endsWith('/') || SECRET.test(f) || fs.lstatSync(path.join(dir, f)).size > BIG } catch { return true } })
+  return { add: fresh.filter((f) => !skip.includes(f)), skip }
+}
+const addAll = async (dir: string, files: string[], env: NodeJS.ProcessEnv = {}) => { if (files.length) await git(dir, ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], { env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input: files.join('\0') }) }
+
 /** Saves the state of a worktree as Git objects, without touching the person's index, branch or status. */
 export class Snapshots {
   private chain: Promise<unknown> = Promise.resolve()
   private index: string
-  skipped = new Set<string>()
+  skipped: string[] = []
   constructor(readonly root: string, readonly dir: string, readonly id: string, private scratch: string, public n: number, public last: string, readonly base: string) {
     this.index = path.join(scratch, 'index')
   }
@@ -60,23 +74,27 @@ export class Snapshots {
   lock<T>(f: () => Promise<T>): Promise<T> { const p = this.chain.then(f, f); this.chain = p.catch(() => {}); return p }
 
   take(label: string) { return this.lock(() => this.takeNow(label)) }
-  private async takeNow(label: string): Promise<{ n: number; commit: string; files: number; plus: number; minus: number } | null> {
+  private async takeNow(label: string): Promise<{ n: number; commit: string; files: number; plus: number; minus: number; skipped: string[] } | null> {
     const env = { GIT_INDEX_FILE: this.index }
     if (!fs.existsSync(this.index)) { privateDir(this.scratch); await git(this.dir, ['read-tree', this.last], { env }) }
-    const fresh = (await git(this.dir, ['ls-files', '--others', '--exclude-standard', '-z'], { env })).split('\0').filter(Boolean)
-    const skip = fresh.filter((f) => { try { return SECRET.test(f) || fs.lstatSync(path.join(this.dir, f)).size > BIG } catch { return true } })
-    skip.forEach((f) => this.skipped.add(f))
+    const { add, skip } = await untracked(this.dir, env), same = skip.join('\0') === this.skipped.join('\0')
+    this.skipped = skip
     await git(this.dir, ['add', '-u'], { env })
-    const add = fresh.filter((f) => !skip.includes(f))
-    if (add.length) await git(this.dir, ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], { env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input: add.join('\0') })
+    await addAll(this.dir, add, env)
     const tree = (await git(this.dir, ['write-tree'], { env })).trim()
-    if (tree === (await git(this.dir, ['rev-parse', `${this.last}^{tree}`])).trim()) return null
+    if (tree === (await git(this.dir, ['rev-parse', `${this.last}^{tree}`])).trim()) return same ? null : { n: this.n, commit: this.last, ...(await this.totals()), skipped: skip }
     const who = { GIT_AUTHOR_NAME: 'vain', GIT_AUTHOR_EMAIL: 'vain@localhost', GIT_COMMITTER_NAME: 'vain', GIT_COMMITTER_EMAIL: 'vain@localhost' }
     const commit = (await git(this.dir, ['commit-tree', '--no-gpg-sign', tree, '-p', this.last, '-m', label], { env: who })).trim()
     const n = this.n + 1
     await git(this.dir, ['update-ref', `refs/vain/${this.id}/${n}`, commit])
     this.n = n; this.last = commit
-    return { n, commit, ...(await this.totals()) }
+    return { n, commit, ...(await this.totals()), skipped: skip }
+  }
+  /** What a file held at the last snapshot. Null means it did not exist, `unknown` that snapshots do not cover it. */
+  async had(file: string): Promise<string | null> {
+    const ignored = (await git(this.dir, ['check-ignore', '--', file], { ok: [1] })).trim() !== ''
+    if (ignored || this.skipped.includes(file)) return 'unknown'
+    return (await git(this.dir, ['ls-tree', '--format=%(objectname)', this.last, '--', file], { env: { GIT_LITERAL_PATHSPECS: '1' } })).trim() || null
   }
   private async totals() {
     const rows = (await git(this.dir, ['diff', '--numstat', '--no-renames', '-z', this.base, this.last])).split('\0').filter(Boolean)
@@ -113,19 +131,33 @@ export async function changes(dir: string, base: string, to: string): Promise<Fi
   return files
 }
 
-export async function commit(dir: string, message: string): Promise<{ commit: string; branch: string }> {
-  await git(dir, ['add', '-A'])
+/** Commits what the person was shown. Files vain left out go in only when they are named in `include`. */
+export async function commit(dir: string, message: string, include: string[] = [], out: string[] = []): Promise<{ commit: string; branch: string }> {
+  const { add, skip } = await untracked(dir), drop = out.filter((f) => !include.includes(f))
+  await git(dir, ['add', '-u'])
+  await addAll(dir, [...add, ...skip.filter((f) => include.includes(f))])
+  // The agent may have staged a file the person was not shown.
+  if (drop.length) await git(dir, ['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], { env: { GIT_LITERAL_PATHSPECS: '1' }, input: drop.join('\0') })
   try { await git(dir, ['commit', '-m', message], { env: { GIT_EDITOR: 'true', SSH_ASKPASS_REQUIRE: 'never', GPG_TTY: '' }, timeout: 120_000 }) }
   catch (e) {
     const t = (e as Error).message
     if (/tell me who you are|empty ident|user\.email/i.test(t)) throw new UserError('Git does not know your name and email yet. Set them with "git config --global user.name" and "git config --global user.email", then commit again.', 'identity')
-    if (/nothing to commit/i.test(t)) throw new UserError('There is nothing new to commit.', 'nothing')
+    if (/nothing (added )?to commit/i.test(t)) throw new UserError('There is nothing new to commit.', 'nothing')
     if (/SIGKILL/.test(t)) throw new UserError('Git did not finish within two minutes. It may be waiting for a signing password or a slow commit hook. Commit from a terminal instead.', 'hung')
     throw new UserError(`Git refused the commit. ${t}`, 'commit')
   }
-  return { commit: (await git(dir, ['rev-parse', 'HEAD'])).trim(), branch: (await git(dir, ['symbolic-ref', '--short', 'HEAD'])).trim() }
+  return { commit: (await git(dir, ['rev-parse', 'HEAD'])).trim(), branch: (await git(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { ok: [1] })).trim() || (await git(dir, ['rev-parse', 'HEAD'])).trim() }
 }
 export const uncommitted = async (dir: string) => (await git(dir, ['status', '--porcelain', '-z'])).split('\0').filter(Boolean).length
+
+const REMADE = /^(node_modules|dist|build|out|\.next|\.nuxt|\.turbo|\.cache|coverage|target|\.venv|venv|__pycache__|\.pytest_cache|\.gradle|Pods|\.DS_Store)\/?$/
+/** What would be gone for good when a worktree is deleted. */
+export async function atRisk(dir: string, branch: string): Promise<{ files: number; commits: number; ignored: string[] }> {
+  const ignored = (await git(dir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).split('\0').filter((f) => f && !REMADE.test(path.basename(f)))
+  const kept = (await git(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { ok: [1] })).trim()
+  const commits = Number((await git(dir, ['rev-list', '--count', 'HEAD', '--not', ...(kept ? [kept] : []), '--branches', '--tags', '--remotes'])).trim())
+  return { files: await uncommitted(dir), commits, ignored }
+}
 
 /** The Git object id of a file as it is now, or null when it does not exist. */
 export async function hashFile(dir: string, file: string): Promise<string | null> {
@@ -141,17 +173,19 @@ export async function hashFile(dir: string, file: string): Promise<string | null
 export async function undoEdits(dir: string, edits: Edit[]): Promise<{ restored: string[]; left: string[] }> {
   const by = new Map<string, Edit[]>()
   for (const e of edits) by.set(e.path, [...(by.get(e.path) ?? []), e])
-  const restored: string[] = [], left: string[] = []
+  const restored: string[] = [], left: string[] = [], ready: { file: string; full: string; content: Buffer | null }[] = []
   for (const [file, list] of by) {
     const chained = list.every((e, i) => i === 0 || e.before === list[i - 1]!.after)
     if (!inside(dir, file) || !chained || (await hashFile(dir, file)) !== list.at(-1)!.after) { left.push(file); continue }
-    const full = path.resolve(dir, file), before = list[0]!.before
-    if (before === null) fs.rmSync(full, { force: true })
+    // Everything is read before anything is written, so a problem cannot leave half of it undone.
+    try { const b = list[0]!.before; ready.push({ file, full: path.resolve(dir, file), content: b === null ? null : await runRaw(dir, b) }) } catch { left.push(file) }
+  }
+  for (const { file, full, content } of ready) {
+    if (content === null) fs.rmSync(full, { force: true })
     else {
-      const r = await runRaw(dir, before)
       const mode = fs.existsSync(full) ? fs.statSync(full).mode : undefined
       fs.mkdirSync(path.dirname(full), { recursive: true })
-      fs.writeFileSync(full, r, mode === undefined ? {} : { mode })
+      fs.writeFileSync(full, content, mode === undefined ? {} : { mode })
     }
     restored.push(file)
   }

@@ -39,7 +39,7 @@ export interface KitItem {
 /** One file change by an agent's own file tool, as Git object ids. Null means the file did not exist. */
 export interface Edit { path: string; before: string | null; after: string | null }
 
-export interface Usage { context: number; window?: number; input: number; cacheWrite: number; cacheRead: number; output: number; cost?: number }
+export interface Usage { context: number; window?: number; input: number; cacheWrite: number; cacheRead: number; output: number; cost?: number; /** The agent program's own count for the whole session, subagents included. */ exact?: { input: number; cacheWrite: number; cacheRead: number; output: number } }
 
 export interface Item {
   id: string
@@ -103,7 +103,7 @@ export type Body =
   | { type: 'item'; agent: string; item: Omit<Item, 't'> }
   | { type: 'itemDone'; agent: string; id: string; patch: Partial<Item> }
   | { type: 'usage'; agent: string; usage: Usage }
-  | { type: 'snapshot'; n: number; commit: string; files: number; plus: number; minus: number }
+  | { type: 'snapshot'; n: number; commit: string; files: number; plus: number; minus: number; /** New files vain leaves out until the person decides. */ skipped?: string[] }
   | { type: 'ask'; ask: Ask }
   | { type: 'answered'; id: string; answer: string }
   | { type: 'stop'; agent: string; stop: Stop }

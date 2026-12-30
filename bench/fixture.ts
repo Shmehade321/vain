@@ -35,13 +35,13 @@ export function make(task: Task, dir: string) {
 export const solve = (task: Task, dir: string) => put(dir, task.answer)
 
 /** Runs the hidden test from a folder the agent never had. */
-export function check(task: Task, dir: string, scratch: string): { pass: boolean; out: string } {
+export function check(task: Task, dir: string, scratch: string, limit = 30_000): { pass: boolean; out: string } {
   fs.mkdirSync(scratch, { recursive: true })
   const file = path.join(scratch, `${task.id}.test.mjs`)
   fs.writeFileSync(file, `import t from 'node:test'\nimport assert from 'node:assert/strict'\nimport nodePath from 'node:path'\nimport { pathToFileURL } from 'node:url'
 const { deepEqual: eq, ok, rejects, throws } = assert, dir = ${JSON.stringify(dir)}
 const at = (p) => nodePath.join(dir, p), load = (p) => { const [f, q] = p.split('?'); return import(pathToFileURL(at(f)).href + (q ? '?' + q : '')) }
 ${task.hidden}\n`)
-  const r = spawnSync(process.execPath, ['--test', '--test-timeout=30000', file], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, NODE_OPTIONS: '', NODE_TEST_CONTEXT: undefined } })
+  const r = spawnSync(process.execPath, ['--test', `--test-timeout=${limit}`, file], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, NODE_OPTIONS: '', NODE_TEST_CONTEXT: undefined } })
   return { pass: r.status === 0, out: `${r.stdout}\n${r.stderr}` }
 }

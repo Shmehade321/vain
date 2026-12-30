@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { account } from '../../src/service/accounts.ts'
 import { inspect, loginEnv } from '../../src/service/find.ts'
+import { all } from '../../src/service/procs.ts'
 import { Manager } from '../../src/service/manager.ts'
 import { Store } from '../../src/service/store.ts'
 import type { NewSession } from '../../src/shared/protocol.ts'
@@ -82,8 +82,8 @@ describe('real Codex', () => {
   it('lists and loads only the chosen skills and servers, and reads the account from Codex', async () => {
     const c = await m.catalog(w.repo, 'codex'); expect(c.kit.map((k) => k.id)).toEqual(expect.arrayContaining(['mcp:idle', 'skill:deploy', 'skill:write-docs']))
     const id = await begin(() => ({ text: 'ok' }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'deploy', why: '' })) }); await finished(id)
-    const all = JSON.stringify(api.reqs[0]); expect(all).toContain('deploy/SKILL.md'); expect(all).not.toContain('write-docs/SKILL.md')
-    expect(execFileSync('ps', ['-axo', 'ppid,args'], { encoding: 'utf8' }).split('\n').filter((l) => /\d+ cat$/.test(l))).toEqual([])
+    const said = JSON.stringify(api.reqs[0]); expect(said).toContain('deploy/SKILL.md'); expect(said).not.toContain('write-docs/SKILL.md')
+    expect((await all()).filter((p) => p.args === 'cat')).toEqual([])
     expect(await account(m.agents[0]!, await loginEnv(), w.repo)).toMatchObject({ signedIn: true, account: 'Own provider' })
   })
 

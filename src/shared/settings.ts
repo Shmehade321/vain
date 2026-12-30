@@ -1,7 +1,7 @@
 import type { Approvals, AgentKind, Setup } from './events.ts'
 
 export interface Savings { pick: boolean; trim: boolean; loop: boolean; handover: boolean }
-export interface RepoPrefs { setup?: Setup; kit?: Record<string, boolean>; agent?: AgentKind; approvals?: Approvals; model?: Partial<Record<AgentKind, string>> }
+export interface RepoPrefs { setup?: Setup; kit?: Record<string, boolean>; agent?: AgentKind; approvals?: Approvals; model?: Partial<Record<AgentKind, string>>; /** Fingerprint of the repository's own hooks and settings the person allowed. */ trust?: Partial<Record<AgentKind, string>> }
 export interface Settings {
   savings: Savings
   loopCount: number

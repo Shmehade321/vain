@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
 import { plural } from '../shared/format.ts'
 import { CODE_NAME, sessionCode, type SessionState } from '../shared/state.ts'
-import { Activity } from './activity.tsx'
+import { Activity, quietFor } from './activity.tsx'
 import { Button, INK, sessionGlyph } from './bits.tsx'
 import { Dock } from './dock.tsx'
 import { NewSession } from './new-session.tsx'
@@ -28,7 +28,7 @@ function Session({ s, now }: { s: SessionState; now: number }) {
         {showLanes && <Timeline s={s} now={live ? now : 0} view={a.id} step={step} open={open} pick={(agent, item) => { viewOf.set(s.id, agent); setStep(agent, steps.get(`${s.id} ${agent}`) === item && a.id === agent ? undefined : item) }} />}
         <div class="legend"><Button aria-expanded={showLanes} onClick={() => { showLanes = !showLanes; redraw((n) => n + 1) }}>{showLanes ? 'Hide timeline' : 'Show timeline'}</Button><span class="grow">{showLanes && 'Taller means more tokens'}</span>{showLanes && ([['Files', 'var(--files)'], ['Commands', 'var(--out)'], ['Failed', 'var(--bad)'], ['Trimmed', '']] as const).map(([n, c]) => <span key={n}><i style={c ? { background: c } : { border: '1px dashed var(--edge)' }} />{n}</span>)}</div>
       </section>
-      <Transcript asking={s.asks.some((x) => x.agent === a.id)} session={s.id} a={a} step={step} setStep={(id) => setStep(a.id, id)} back={a.id === 'main' ? undefined : () => open('main')} />
+      <Transcript quiet={quietFor(a, now)} asking={s.asks.some((x) => x.agent === a.id)} session={s.id} a={a} step={step} setStep={(id) => setStep(a.id, id)} back={a.id === 'main' ? undefined : () => open('main')} />
       <Dock s={s} a={a} openAgent={open} />
     </div></main>
     <Activity s={s} now={now} openAgent={open} />

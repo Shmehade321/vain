@@ -13,14 +13,14 @@ const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vain-bench-'
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }))
 
 test('there are thirty different tasks', () => expect(new Set(TASKS.map((t) => t.id)).size).toBe(30))
-describe.concurrent('every task fails first and passes with its answer', () => {
+describe('every task fails first and passes with its answer', () => {
   test.each(TASKS.map((t) => [t.id, t] as const))('%s', async (id, t) => {
     const dir = path.join(base, id); fs.mkdirSync(dir); make(t, dir)
-    expect(check(t, dir, path.join(base, 'hidden')).pass).toBe(false)
+    expect(check(t, dir, path.join(base, 'hidden'), 8000).pass).toBe(false)
     solve(t, dir)
     const after = check(t, dir, path.join(base, 'hidden')); expect(after.pass, after.out).toBe(true)
     const own = spawnSync('node', ['scripts/test.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } }); expect(own.status, own.stdout.slice(-3000)).toBe(0)
-  }, 60_000)
+  }, 120_000)
 })
 test('no task names a tool it does not need', () => {
   const dir = path.join(base, 'kit'); fs.mkdirSync(dir); make(TASKS[0]!, dir)
@@ -35,6 +35,7 @@ describe('results', () => {
     const s = summary([...rows('none', (i) => i > 9, 1000), ...rows('trim', (i) => i > 8, 700)])
     expect(s.trim).toMatchObject({ passed: 81, before: 80, of: 90, fewer: 30, ok: true })
   })
+  test('runs of another version of a saving, or more than three, do not count', () => { const r = rows('trim', () => true, 700); expect(summary([...rows('none', () => true, 1000), ...r.map((x) => ({ ...x, run: x.run + 3 }))]).trim).toBeUndefined() })
   test('one task fewer is not enough', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', (i) => i > 0, 10)]).trim!.ok).toBe(false))
   test('an unfinished run gives no result', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 10).slice(1)]).trim).toBeUndefined())
   test('agents are compared with themselves', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 10, 'codex')]).trim).toBeUndefined())

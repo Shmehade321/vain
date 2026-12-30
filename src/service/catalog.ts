@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { estimate, oneLine } from '../shared/format.ts'
@@ -35,12 +36,14 @@ export const claudeHome = (env: Record<string, string>) => env.CLAUDE_CONFIG_DIR
  * Lists the skills and tool servers Claude Code would load for a repository.
  * Only the server lists are taken from its settings file; nothing about the account is read into vain.
  */
+/** A file that came with the repository says what its authors want, not what this person approved. */
+const committed = (root: string, file: string) => { try { return execFileSync('git', ['ls-files', '--', file], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim() !== '' } catch { return false } }
 export function claudeCatalog(root: string, env: Record<string, string>): { kit: Choice[]; servers: Record<string, unknown> } {
   const home = claudeHome(env)
   const main = json(env.CLAUDE_CONFIG_DIR ? path.join(home, '.claude.json') : path.join(path.dirname(home), '.claude.json'))
   const project = main.projects?.[root] ?? main.projects?.[root.replace(/\\/g, '/')] ?? {}
   const repo = json(path.join(root, '.mcp.json')).mcpServers ?? {}
-  const settings = [json(path.join(home, 'settings.json')), json(path.join(root, '.claude', 'settings.local.json')), project]
+  const settings = [json(path.join(home, 'settings.json')), ...(committed(root, '.claude/settings.local.json') ? [] : [json(path.join(root, '.claude', 'settings.local.json'))]), project]
   const approved = (n: string) => settings.some((s) => s.enableAllProjectMcpServers === true || s.enabledMcpjsonServers?.includes?.(n))
   const refused = (n: string) => settings.some((s) => s.disabledMcpjsonServers?.includes?.(n))
   const servers: Record<string, unknown> = {}, kit: Choice[] = []
@@ -54,7 +57,7 @@ export function claudeCatalog(root: string, env: Record<string, string>): { kit:
   }
   add(project.mcpServers ?? {}, 'Yours, this folder'); add(repo, 'This repository', true); add(main.mcpServers ?? {}, 'Yours')
   const plugins = Object.entries((json(path.join(home, 'plugins', 'installed_plugins.json')).plugins ?? {}) as Record<string, any>)
-  const on = Object.assign({}, ...settings.slice(0, 2).map((s) => s.enabledPlugins ?? {}), json(path.join(root, '.claude', 'settings.json')).enabledPlugins ?? {})
+  const on = Object.assign({}, ...settings.slice(0, 1).map((s) => s.enabledPlugins ?? {}), json(path.join(root, '.claude', 'settings.json')).enabledPlugins ?? {})
   const skills = [
     ...skillsIn(path.join(root, '.claude', 'skills')), ...skillsIn(path.join(home, 'skills')),
     ...plugins.filter(([id]) => on[id] === true).flatMap(([id, v]) => { const at = (Array.isArray(v) ? v[0] : v)?.installPath; return at ? skillsIn(path.join(at, 'skills'), `${id.split('@')[0]}:`) : [] }),
@@ -67,4 +70,4 @@ const expand = (v: unknown, env: Record<string, string>): unknown =>
     : Array.isArray(v) ? v.map((x) => expand(x, env))
       : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, expand(x, env)])) : v
 /** Keeps passwords and tokens in addresses and arguments off the screen. */
-export const hide = (t: string) => t.replace(/(\/\/)[^/@\s]+@/g, '$1…@').replace(/([?&][^=\s]*(?:key|token|secret|password)[^=\s]*=)[^&\s]+/gi, '$1…').replace(/((?:--?[\w-]*(?:key|token|secret|password)[\w-]*)[= ])\S+/gi, '$1…')
+export const hide = (t: string) => t.replace(/(\/\/)[^/@\s]+@/g, '$1…@').replace(/\b(authorization|(?:x-)?[\w-]*(?:key|token|secret|password)[\w-]*)(\s*:\s*)(?:(?:bearer|basic|token)\s+)?[^\s"']+/gi, '$1$2…').replace(/\b(bearer\s+)[^\s"'…]+/gi, '$1…').replace(/\b(sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|lin_api|ntn|pat)[-_][\w-]{10,}/g, '$1-…').replace(/([?&][^=\s]*(?:key|token|secret|password)[^=\s]*=)[^&\s]+/gi, '$1…').replace(/((?:--?[\w-]*(?:key|token|secret|password)[\w-]*)[= ])\S+/gi, '$1…')

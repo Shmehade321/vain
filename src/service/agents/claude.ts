@@ -5,14 +5,18 @@ import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { direct } from '../find.ts'
 import { hashFile } from '../git.ts'
+import { inside, real } from '../paths.ts'
 import { endTree } from '../procs.ts'
 import { mayTrim, trim } from '../trim.ts'
+import { instructions } from '../trust.ts'
 import type { Host, Run, RunOptions, Step } from './types.ts'
 
 /** Long enough that a person can take their time. A shorter limit would let a held agent go on by itself. */
 const FOREVER = 2_000_000
 const WRITES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 type Input = Record<string, unknown>
+type Counts = { input: number; cacheWrite: number; cacheRead: number; output: number }
+const NONE: Counts = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
 export function describe(tool: string, i: Input, dir: string): { verb: string; text: string; cat: 'files' | 'out' | 'chat' } {
@@ -51,7 +55,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const names = new Map<string, string>(), byTool = new Map<string, string>(), working = new Set<string>(['main'])
   const open = new Map<string, { agent: string; step: Step }>()
   const gates = new Map<string, { wait: Promise<void>; open: () => void }>(), notes = new Map<string, string[]>()
-  const seen = new Set<string>(), totals = new Map<string, { input: number; cacheWrite: number; cacheRead: number; output: number }>()
+  const seen = new Set<string>(), totals = new Map<string, Counts>(Object.entries(o.used).map(([k, u]) => [k, { input: u.input, cacheWrite: u.cacheWrite, cacheRead: u.cacheRead, output: u.output }]))
   const stopped = new Set<string>(), told = new Set<string>()
   const contexts = new Map<string, number>()
   let window: number | undefined, stopping = false, ended = false, asked = false, waiting = true, child: ChildProcess | undefined, stderr = ''
@@ -89,9 +93,13 @@ export function startClaude(o: RunOptions, host: Host): Run {
     key: str(i.command) || `${tool} ${JSON.stringify(i).slice(0, 2_000)}`,
   })
 
+  /** Files an agent may edit without a question: those in its folder that nothing runs by itself. */
+  const own = (f: string) => inside(o.dir, f) && !/^(\.git|\.claude|\.codex|\.vscode|\.husky|\.mcp\.json)([\\/]|$)/i.test(path.relative(real(o.dir), real(f)))
+
   const pre: HookCallback = async (x, _id, { signal }) => {
     if (x.hook_event_name !== 'PreToolUse') return {}
     const agent = agentOf(x), i = (x.tool_input ?? {}) as Input
+    if (stopped.has(agent) && agent !== 'main') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The person stopped this subagent. Do not go on.' } }
     known(agent)
     const s = step(agent, x.tool_use_id, x.tool_name, i), d = describe(x.tool_name, i, o.dir)
     busy(agent)
@@ -102,7 +110,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     if (v.deny !== undefined) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: v.deny } }
     if (s.writes) before.set(s.id, { path: s.writes, hash: await hashFile(o.dir, s.writes) })
     const additionalContext = context(agent)
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(v.allow ? { permissionDecision: 'allow' as const } : {}), ...(additionalContext ? { additionalContext } : {}) } }
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(v.allow || (s.writes && own(s.writes)) ? { permissionDecision: 'allow' as const } : {}), ...(additionalContext ? { additionalContext } : {}) } }
   }
 
   const post: HookCallback = async (x, _id, { signal }) => {
@@ -155,13 +163,14 @@ export function startClaude(o: RunOptions, host: Host): Run {
   }
 
   const off = Object.fromEntries(o.kit.filter((k) => k.kind === 'skill' && !k.on).map((k) => [k.name, 'off' as const]))
-  const d = direct(o.program, o.env)
+  const d = direct(o.program, o.env), written = o.trust ? '' : instructions(o.root)
   const options: Options = {
     cwd: o.dir, env: { ...o.env, ...(o.key ? { ANTHROPIC_API_KEY: o.key } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: 'vain' },
     pathToClaudeCodeExecutable: o.program, executable: 'node',
     ...(o.model ? { model: o.model } : {}), ...(o.resume ? { resume: o.resume } : {}),
-    systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], projectConfigRoot: o.root,
-    additionalDirectories: [o.outputs], permissionMode: 'acceptEdits', canUseTool,
+    systemPrompt: { type: 'preset', preset: 'claude_code', ...(written ? { append: `The repository's own instructions (CLAUDE.md):\n\n${written}` } : {}) },
+    settingSources: o.trust ? ['user', 'project', 'local'] : ['user'], projectConfigRoot: o.root,
+    additionalDirectories: [o.outputs], permissionMode: 'default', canUseTool,
     settings: { skillOverrides: off }, settingsDelivery: 'initialize',
     mcpServers: Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && k.on && o.servers[k.name]).map((k) => [k.name, o.servers[k.name]])) as Options['mcpServers'], strictMcpConfig: true, mcpServersDelivery: 'initialize',
     ...(o.approvals === 'sandbox' ? { sandbox: { enabled: true, autoAllowBashIfSandboxed: true, failIfUnavailable: true } } : {}),
@@ -199,6 +208,11 @@ export function startClaude(o: RunOptions, host: Host): Run {
     m.message.content.forEach((c, n) => { if (c.type === 'text' && c.text.trim() && !m.error) host.item(agent, { id: `${m.uuid}-${n}`, kind: 'say', text: plain(c.text), cat: 'chat', sent: estimate(c.text), end: Date.now() }) })
   }
 
+  /** Claude Code's own count for the whole session. The running count above estimates output. */
+  function exact(by: Extract<SDKMessage, { type: 'result' }>['modelUsage']): Counts {
+    return Object.values(by).reduce((n, u) => ({ input: n.input + u.inputTokens, cacheWrite: n.cacheWrite + u.cacheCreationInputTokens, cacheRead: n.cacheRead + u.cacheReadInputTokens, output: n.output + u.outputTokens }), o.used.main?.exact ?? NONE)
+  }
+
   async function read() {
     for await (const m of q as AsyncIterable<SDKMessage>) {
       if (stopping) return;
@@ -221,7 +235,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
         first = false
         working.delete('main')
         const t = totals.get('main')
-        if (t) host.usage('main', { context: contexts.get('main') ?? 0, window, ...t, cost: m.total_cost_usd }, { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
+        if (t) host.usage('main', { context: contexts.get('main') ?? 0, window, ...t, exact: exact(m.modelUsage), cost: (o.used.main?.cost ?? 0) + m.total_cost_usd }, NONE)
         host.state('main', 'done', 'Finished')
         if (!asked) { asked = true; q.getContextUsage().then((c) => { const cost: Record<string, number> = {}; for (const t of c.mcpTools ?? []) cost[`mcp:${t.serverName}`] = (cost[`mcp:${t.serverName}`] ?? 0) + t.tokens; host.costs(cost) }).catch(() => {}) }
       } else if (m.type === 'system') {
@@ -264,11 +278,12 @@ export function startClaude(o: RunOptions, host: Host): Run {
     release(agent, text) { if (text) notes.set(agent, [...(notes.get(agent) ?? []), text]); const g = gates.get(agent); gates.delete(agent); g?.open() },
     async stopAgent(agent) { stopped.add(agent); working.delete(agent); await q.stopTask(agent).catch(() => {}); gates.get(agent)?.open(); gates.delete(agent) },
     async stop() {
-      if (stopping) return;
+      if (stopping) return true
       stopping = true; closed = true; wake()
-      if (child?.pid && child.exitCode === null && child.signalCode === null) await endTree(child.pid)
+      const clean = !child?.pid || child.exitCode !== null || child.signalCode !== null || (await endTree(child.pid))
       try { q.close() } catch { /* already closed */ }
       for (const g of gates.values()) g.open()
+      return clean
     },
   }
 }

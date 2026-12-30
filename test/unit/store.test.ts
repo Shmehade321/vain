@@ -24,6 +24,13 @@ test('half a line left by a crash is dropped', () => {
   const c = new Store(dir); c.load()
   expect(c.broken).toEqual([]); expect(c.sessions.get('s1')!.agents[0]!.now).toBe('ok')
 })
+test('a damaged line in the middle costs only that line', () => {
+  const a = new Store(dir); a.append('s1', created); a.append('s1', { type: 'now', agent: 'main', now: 'kept' }); a.close()
+  const lines = fs.readFileSync(file(), 'utf8').split('\n'); fs.writeFileSync(file(), [lines[0], '{"broken', lines[1], ''].join('\n'))
+  const b = new Store(dir); b.load(); expect(b.sessions.get('s1')!.agents[0]!.now).toBe('kept'); expect(b.broken).toMatchObject([{ id: 's1', usable: true }]); expect(fs.existsSync(`${file()}.damaged`)).toBe(true)
+  const c = new Store(dir); c.load(); expect(c.broken).toEqual([])
+})
+test('forgetting a session deletes its history', () => { const a = new Store(dir); a.append('s1', created); a.saveOutput('s1', 'o', 'x'); a.forget('s1'); expect(fs.existsSync(path.join(dir, 'sessions/s1'))).toBe(false) })
 test('one damaged session does not stop the others', () => {
   const a = new Store(dir); a.append('s1', created); a.append('s2', { ...created, id: 's2' } as Body); a.close()
   fs.writeFileSync(file(), 'garbage\n')

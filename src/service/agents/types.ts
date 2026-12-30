@@ -35,6 +35,10 @@ export interface Host {
   after(step: Step, outcome: Outcome): Promise<void>
   edited(agent: string, path: string, before: string | null, after: string | null): void
   ask(ask: Omit<Ask, 'id'>): Promise<Answer>
+  /** Withdraws the questions of an agent that can no longer use the answer. */
+  unask(agent: string): void
+  /** What a file held before the step that just ran, as a Git object id. */
+  had(path: string): Promise<string | null>
   bg(bg: Bg): void
   limits(text: string, percent?: number, resets?: number): void
   costs(costs: Record<string, number>): void
@@ -58,6 +62,10 @@ export interface RunOptions {
   kit: KitItem[]
   servers: Record<string, unknown>
   resume?: string
+  /** Whether the repository's own hooks, servers and settings may run. */
+  trust: boolean
+  /** What each agent used before this start. */
+  used: Record<string, Usage>
   trimOver: number
 }
 
@@ -68,6 +76,6 @@ export interface Run {
   hold(agent: string): void
   release(agent: string, text?: string): void
   stopAgent(agent: string): Promise<void>
-  /** Ends the program. Nothing is reported afterwards. */
-  stop(): Promise<void>
+  /** Ends the program. Nothing is reported afterwards. False when something it started may still run. */
+  stop(): Promise<boolean>
 }

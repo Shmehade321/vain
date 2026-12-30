@@ -34,7 +34,7 @@ const Row = memo(({ session, agent, i, open, toggle }: { session: string; agent:
   return <Step session={session} agent={agent} i={i} open={open} toggle={toggle} />
 })
 
-export function Transcript({ session, a, step, setStep, back, asking }: { asking: boolean; session: string; a: AgentState; step?: string; setStep: (id?: string) => void; back?: () => void }) {
+export function Transcript({ session, a, quiet, step, setStep, back, asking }: { asking: boolean; quiet?: number; session: string; a: AgentState; step?: string; setStep: (id?: string) => void; back?: () => void }) {
   const box = useRef<HTMLDivElement>(null), stick = useRef(true), [more, setMore] = useState(PAGE)
   const from = Math.max(0, a.items.length - more), list = a.items.slice(from)
   const toggle = useRef((_id: string) => {}); toggle.current = (id) => setStep(step === id ? undefined : id)
@@ -51,7 +51,7 @@ export function Transcript({ session, a, step, setStep, back, asking }: { asking
       {back && <div class="crumb"><Button kind="line" onClick={back}>Back to main agent</Button><span>Subagent: {a.name}</span></div>}
       {from > 0 && <Button kind="line" onClick={() => { stick.current = false; setMore(more + PAGE) }}>Show {Math.min(PAGE, from)} earlier entries</Button>}
       {list.map((i) => <Row key={i.id} session={session} agent={a.id} i={i} open={i.id === step} toggle={flip} />)}
-      {a.code === 'work' && a.now && <p class="now"><span class="breathe" aria-hidden="true" />{asking ? 'Waiting for your answer' : a.items.at(-1)?.end === undefined && a.items.at(-1)?.kind === 'tool' ? 'Waiting for this step to finish' : a.now}</p>}
+      {a.code === 'work' && a.now && <p class="now"><span class="breathe" aria-hidden="true" />{asking ? 'Waiting for your answer' : quiet ? `Nothing new for ${clock(quiet)}. Last known: ${a.now}. You can stop it or send a message.` : a.items.at(-1)?.end === undefined && a.items.at(-1)?.kind === 'tool' ? 'Waiting for this step to finish' : a.now}</p>}
       {!a.items.length && <p class="hint">Nothing here yet.</p>}
     </div>
   </div>

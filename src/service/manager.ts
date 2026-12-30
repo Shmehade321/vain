@@ -11,13 +11,14 @@ import { startClaude } from './agents/claude.ts'
 import { startCodex } from './agents/codex.ts'
 import type { Answer, Host, Outcome, Run, RunOptions, Step } from './agents/types.ts'
 import { AGENT_NAME, explain, type Ended } from './causes.ts'
-import { claudeCatalog, claudeHome } from './catalog.ts'
+import { claudeCatalog, claudeHome, hide } from './catalog.ts'
 import { codexCatalog } from './accounts.ts'
 import { Detector, type Failure } from './detector.ts'
 import { loginEnv } from './find.ts'
-import { addWorktree, changes, checkRepo, commit, removeWorktree, Snapshots, uncommitted, undoEdits } from './git.ts'
+import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits } from './git.ts'
 import { handover } from './handover.ts'
 import { inside } from './paths.ts'
+import { brought } from './trust.ts'
 import { all, end, endTree, label, type Mark, memory, type P, readTail, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
 import type { Store } from './store.ts'
@@ -46,7 +47,14 @@ interface Live {
   snapAgain?: string
   lastCommand?: string
   idleAt: number
-  setupFailed?: boolean
+  /** True from the moment a start is decided until the program runs. Messages wait for it. */
+  starting: boolean
+  paused: boolean
+  /** Starts that wait for the person to press Continue. */
+  resumed: (() => void)[]
+  /** The setup command, while it runs. */
+  setup?: number
+  skipSetup?: boolean
 }
 
 export class Manager {
@@ -73,12 +81,17 @@ export class Manager {
   async recover() {
     const old = this.store.readJson('running.json') as { marks?: Mark[] } | undefined
     if (old?.marks?.length) {
-      const list = await all(), now = new Map(list.map((p) => [p.pid, p.start]))
-      const same = old.marks.filter((m) => now.get(m.pid) === m.start)
-      await end(same.flatMap((m) => tree(list, m.pid)), list)
+      try {
+        const list = await all(), now = new Map(list.map((p) => [p.pid, p.start]))
+        await end(old.marks.filter((m) => now.get(m.pid) === m.start).flatMap((m) => tree(list, m.pid)), list)
+      } catch (e) { console.error('could not look for programs an earlier service left behind', e) }
     }
     this.store.writeJson('running.json', { marks: [] })
     this.store.load()
+    for (const b of this.store.broken) {
+      console.error('damaged session', b.id, b.error)
+      if (b.usable) this.store.append(b.id, { type: 'item', agent: 'main', item: { id: `damaged-${Date.now()}`, kind: 'note', cat: 'chat', end: Date.now(), text: `Part of this session's history could not be read (${b.error}) and is not shown. Its files are not affected.` } })
+    }
     for (const s of this.store.sessions.values()) {
       if (s.archived) continue
       for (const a of s.asks) this.store.append(s.id, { type: 'answered', id: a.id, answer: 'Vain restarted' })
@@ -103,7 +116,7 @@ export class Manager {
     if (have) return have
     const s = this.state(id)
     const l: Live = {
-      id, turn: 0, marks: [], detector: new Detector(this.settings.loopCount, this.settings.budget), asks: new Map(), waits: new Map(), unsent: [], bg: new Map(), procs: [], born: new Map(), kitDirty: false, idleAt: Date.now(),
+      id, turn: 0, marks: [], detector: new Detector(this.settings.loopCount, this.settings.budget), asks: new Map(), waits: new Map(), unsent: [], bg: new Map(), procs: [], born: new Map(), kitDirty: false, idleAt: Date.now(), starting: false, paused: false, resumed: [],
       snaps: new Snapshots(s.repo, s.dir, id, path.join(this.store.sessionDir(id), 'git'), s.snapshot.n, s.snapshot.commit, s.base),
     }
     // A message that never reached the agent goes out with the next one.
@@ -118,13 +131,13 @@ export class Manager {
   working() { return this.list().filter((s) => alive(s)).reduce((n, s) => n + s.agents.filter((a) => a.code === 'work' || a.code === 'held' || a.code === 'paused').length, 0) }
 
   async catalog(repo: string, agent: AgentKind) {
-    const key = `${agent}\n${repo}`, have = this.catalogs.get(key)
+    const key = `${agent}\n${repo}\n${this.trusted(agent, repo)}`, have = this.catalogs.get(key)
     if (have && Date.now() - have.at < 30_000) return have.value
     const value = (async () => {
       const env = await loginEnv()
       if (agent === 'claude') return claudeCatalog(repo, env)
       const a = this.agents.find((x) => x.kind === 'codex')
-      return a?.found && a.path ? codexCatalog(a.path, env, repo) : { kit: [], servers: {} }
+      return a?.found && a.path ? codexCatalog(a.path, env, repo, this.trusted('codex', repo)) : { kit: [], servers: {} }
     })()
     this.catalogs.set(key, { at: Date.now(), value })
     value.catch(() => this.catalogs.delete(key))
@@ -132,22 +145,29 @@ export class Manager {
     return { servers: c.servers, kit: c.kit.map((k) => (k.tokens === undefined && this.costs[k.id] !== undefined ? { ...k, tokens: this.costs[k.id] } : k)) }
   }
 
+  /** True when nothing in the repository runs by itself, or when the person allowed exactly what is there now. */
+  private trusted(agent: AgentKind, repo: string, dir = repo): boolean {
+    return [repo, dir].every((d) => { const b = brought(d, agent); return !b.print || this.settings.repos[repo]?.trust?.[agent] === b.print })
+  }
+
+  brings(repo: string) { const of = (a: AgentKind) => ({ what: brought(repo, a).what, allowed: this.trusted(a, repo) }); return { claude: of('claude'), codex: of('codex') } }
+
   // ---- a session's life
 
   async create(n: NewSession): Promise<{ id: string }> {
     const prompt = n.prompt.trim()
     if (!prompt) throw new UserError('Write what the agent should do first.', 'noprompt')
-    const repo = await checkRepo(n.repo)
+    const repo = await checkRepo(n.repo), print = brought(repo.root, n.agent).print
     const id = randomBytes(5).toString('hex'), title = short(oneLine(prompt.split('\n')[0]!, 200))
     const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '') || 'task'
     const branch = `vain/${slug}-${id.slice(0, 4)}`, dir = path.join(this.store.dir, 'worktrees', id, path.basename(repo.root).replace(/[^\w.-]/g, '-') || 'repo')
     await addWorktree(repo.root, dir, branch, repo.head)
     this.emit(id, { type: 'created', schema: 1, id, title, repo: repo.root, repoName: path.basename(repo.root), dir, branch, base: repo.head, baseBranch: repo.branch, agent: n.agent, model: n.model || undefined, approvals: n.approvals, setup: n.setup, kit: n.kit, prompt })
     const was = this.settings.repos[repo.root] ?? {}
-    this.settings = { ...this.settings, recents: [repo.root, ...this.settings.recents.filter((r) => r !== repo.root)].slice(0, 12), repos: { ...this.settings.repos, [repo.root]: { ...was, setup: n.setup, agent: n.agent, approvals: n.approvals, model: { ...was.model, [n.agent]: n.model }, kit: { ...was.kit, ...n.remember } } } }
+    this.settings = { ...this.settings, recents: [repo.root, ...this.settings.recents.filter((r) => r !== repo.root)].slice(0, 12), repos: { ...this.settings.repos, [repo.root]: { ...was, setup: n.setup, agent: n.agent, approvals: n.approvals, model: { ...was.model, [n.agent]: n.model }, kit: { ...was.kit, ...n.remember }, trust: { ...was.trust, [n.agent]: n.trust ? print : undefined } } } }
     this.saveSettings()
     this.say(this.at(id), 'main', prompt)
-    void this.guard(id, () => this.prepare(id))
+    void this.guard(id, () => this.begin(id))
     return { id }
   }
 
@@ -159,32 +179,53 @@ export class Manager {
     }
   }
 
-  private async prepare(id: string) {
-    const s = this.state(id), l = this.at(id)
-    if (s.setup && (s.setup.copy.length || s.setup.command)) {
+  /** Prepares the folder if that has not happened yet, then starts the agent. */
+  private async begin(id: string) {
+    const s = this.state(id), l = this.at(id), ran = s.agents[0]!.items.findLast((i) => i.verb === 'Set up with')
+    if (l.starting || !(await this.prepared(id, s, l, !!s.native || !!l.skipSetup || !!ran?.ok))) return
+    await this.start(id)
+  }
+  private async prepared(id: string, s: SessionState, l: Live, done: boolean): Promise<boolean> {
+    if (done || !s.setup) return true
+    const turn = ++l.turn, mine = () => l.turn === turn && this.live.get(id) === l
+    l.starting = true
+    try {
       copyFiles(s.repo, s.dir, s.setup.copy)
       if (s.setup.command) {
         const item = `setup-${Date.now()}`
         this.emit(id, { type: 'item', agent: 'main', item: { id: item, kind: 'tool', verb: 'Set up with', text: s.setup.command, cat: 'out' } })
-        const r = await runSetup(s.dir, s.setup.command, await loginEnv()), out = plain(`${r.out}\n${r.err}`).trim()
-        if (!this.live.has(id)) return
+        const env = await loginEnv()
+        if (!mine()) return false
+        const r = await runSetup(s.dir, s.setup.command, env, (pid) => { l.setup = pid }), out = plain(`${r.out}\n${r.err}`).trim()
+        l.setup = undefined
+        // Stopped or archived meanwhile, so nothing may start.
+        if (!mine()) return false
         this.store.saveOutput(id, item, out)
         // Only the person sees this, so it costs the agent nothing.
         this.emit(id, { type: 'itemDone', agent: 'main', id: item, patch: { ok: r.code === 0, res: r.code === 0 ? 'Done' : r.signal ? 'Stopped after 15 minutes' : `Exit code ${r.code}`, detail: tail(out), full: true, sent: 0 } })
         if (r.code !== 0) {
-          l.setupFailed = true
-          return this.fail(id, { cause: 'setup', head: 'The setup command failed', text: 'The agent has not started, so no tokens were used. Fix the cause and try again, or start without it.', actions: ['retry-setup', 'skip-setup'], proof: [{ a: 'Command', b: s.setup.command }, ...out.split('\n').slice(-4).map((b, i) => ({ a: i ? '' : 'It said', b: oneLine(b, 300) }))] })
+          this.fail(id, { cause: 'setup', head: 'The setup command failed', text: 'The agent has not started, so no tokens were used. Fix the cause and try again, or start without it.', actions: ['retry-setup', 'skip-setup'], proof: [{ a: 'Command', b: s.setup.command }, ...out.split('\n').slice(-4).map((b, i) => ({ a: i ? '' : 'It said', b: oneLine(b, 300) }))] })
+          return false
         }
       }
-    }
-    await this.start(id)
+      return true
+    } finally { if (mine()) l.starting = false }
   }
 
   /** Starts the agent program and gives it everything it has not received yet. */
-  private async start(id: string, words?: string) {
-    const s = this.state(id), l = this.at(id)
-    if (l.run) { await l.run.stop(); l.run = undefined }
-    l.setupFailed = false; l.kitDirty = false
+  private async start(id: string) {
+    const l = this.at(id), turn = ++l.turn, mine = () => l.turn === turn && this.live.get(id) === l
+    l.starting = true
+    try { await this.launch(id, l, turn, mine) } catch (e) { if (mine()) throw e } finally { if (mine()) l.starting = false }
+  }
+  /** `mine` turns false when the person stops, archives or restarts meanwhile. Check it after every wait. */
+  private async launch(id: string, l: Live, turn: number, mine: () => boolean): Promise<void> {
+    const old = l.run
+    l.run = undefined; l.kitDirty = false
+    await old?.stop()
+    while (mine() && l.paused) await new Promise<void>((r) => l.resumed.push(r))
+    if (!mine()) return
+    const s = this.state(id)
     if (!fs.existsSync(s.dir)) throw new UserError(`The session's folder is gone: ${s.dir}`, 'nodir')
     const info = this.agents.find((a) => a.kind === s.agent), name = AGENT_NAME[s.agent]
     if (!info?.found || !info.path) return this.fail(id, { cause: 'start', head: `Vain cannot find ${name}`, text: info?.error ? `${info.error}` : `Install ${name}, or choose where it is in Settings, then resume.`, proof: [{ a: 'Looked for', b: info?.path ?? (s.agent === 'claude' ? 'claude' : 'codex') }], actions: ['settings', 'resume'] })
@@ -192,16 +233,17 @@ export class Manager {
     const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined
     if (this.settings.auth[s.agent] === 'key' && !key) return this.fail(id, { cause: 'signedout', head: `${name} is waiting for its API key`, text: 'Vain keeps keys in the app, not in the background service. Add the key in Settings, then resume.', proof: [], actions: ['settings', 'resume'] })
     const env = await loginEnv(), { servers } = await this.catalog(s.repo, s.agent).catch(() => ({ servers: {} }))
-    if (!this.live.has(id)) return
-    const turn = ++l.turn
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, resume: s.native, trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    if (!mine()) return
+    // Paused while the settings were read: wait again before anything can use tokens.
+    if (l.paused) return this.launch(id, l, turn, mine)
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.agent === 'codex' ? s.dir : s.repo), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     l.detector = new Detector(this.settings.savings.loop ? this.settings.loopCount : Infinity, this.settings.savings.loop ? this.settings.budget : Infinity)
     const main = this.agent(id, 'main')
     if (main.code !== 'work' || main.stop) this.emit(id, { type: 'cleared', agent: 'main', how: 'Starting' })
     else this.emit(id, { type: 'now', agent: 'main', now: `Starting ${name}` })
     l.run = (s.agent === 'claude' ? startClaude : startCodex)(o, this.host(id, turn))
     const waiting = l.unsent.filter((u) => u.agent === 'main').map((u) => u.text)
-    l.run.send([...(words ? [words] : []), ...waiting].join('\n\n') || CONTINUE)
+    l.run.send(waiting.join('\n\n') || CONTINUE)
   }
 
   private host(id: string, turn: number): Host {
@@ -209,8 +251,17 @@ export class Manager {
     const code = (agent: string) => this.state(id).agents.find((a) => a.id === agent)?.code
     const emit = (b: Body) => { if (mine()) this.emit(id, b) }
     return {
-      agent: (aid, name, parent) => emit({ type: 'agent', id: aid, name: clip(oneLine(name, 80), 60), parent: parent ?? 'main' }),
-      state: (agent, c, now) => { if (!mine()) return; const was = code(agent); if (was === c || (c === 'work' && (was === 'held' || was === 'paused'))) return; l.idleAt = Date.now(); emit({ type: 'agentState', agent, code: c, now }) },
+      agent: (aid, name, parent) => {
+        emit({ type: 'agent', id: aid, name: clip(oneLine(name, 80), 60), parent: parent ?? 'main' })
+        if (mine() && l.paused) { l.run?.hold(aid); emit({ type: 'agentState', agent: aid, code: 'paused', now: 'Paused by you' }) }
+      },
+      state: (agent, c, now) => { if (!mine()) return; const was = code(agent); if (was === c || (c === 'work' && (was === 'held' || was === 'paused'))) return
+        l.idleAt = Date.now()
+        // Woken by a subagent while everything is paused.
+        if (c === 'work' && l.paused) { l.run?.hold(agent); emit({ type: 'agentState', agent, code: 'paused', now: 'Paused by you' }); return }
+        emit({ type: 'agentState', agent, code: c, now })
+        if (c !== 'work') this.calm(id, agent)
+      },
       now: (agent, now) => { if (mine() && this.state(id).agents.find((a) => a.id === agent)?.now !== now) emit({ type: 'now', agent, now }) },
       item: (agent, item) => { if (item.verb === 'Ran') l.lastCommand = item.text; emit({ type: 'item', agent, item }) },
       itemDone: (agent, item, patch) => emit({ type: 'itemDone', agent, id: item, patch }),
@@ -235,6 +286,8 @@ export class Manager {
         l.asks.set(ask.id, resolve)
         emit({ type: 'ask', ask })
       }),
+      unask: (agent) => { if (mine()) this.unask(id, agent, 'No longer needed') },
+      had: async (file) => { try { return await l.snaps.had(file) } catch { return 'unknown' } },
       bg: (b) => { const was = l.bg.get(b.id); l.bg.set(b.id, { ...was, ...b, command: b.command || was?.command || '', log: b.log ?? was?.log, since: was?.since ?? Date.now(), until: b.state === 'exited' ? Date.now() : undefined }); void this.poll() },
       limits: (text, percent, resets) => { const agent = this.state(id).agent; this.setLimits({ agent, text, percent, resets }) },
       costs: (c) => { this.costs = { ...this.costs, ...c }; this.store.writeJson('costs.json', this.costs) },
@@ -303,10 +356,16 @@ export class Manager {
 
   private async ended(id: string, e: Omit<Ended, 'agent' | 'lastCommand' | 'memory'>) {
     const l = this.at(id), run = l.run, marks = l.marks
-    l.turn++; l.run = undefined; l.pid = undefined
+    const turn = ++l.turn
+    l.run = undefined; l.pid = undefined
+    this.dropWaiting(id, 'The agent stopped')
+    this.closeAgents(this.state(id), 'Stopped with the main agent')
     await run?.stop()
     await end(marks).catch(() => {})
-    if (!this.live.has(id)) return
+    // A message written meanwhile has already started the agent again.
+    if (this.live.get(id) !== l || l.turn !== turn) return
+    // The program was ended before it saved the conversation. Start again with what vain knows, instead of failing each time.
+    if (this.state(id).native && /no conversation found|no rollout found|thread not found/i.test(`${e.stderr} ${e.reported?.message ?? ''}`)) return this.guard(id, async () => this.anew(id, handover(this.state(id), await this.changes(id)), 'The saved conversation could not be found, so a new one starts here with a short handover'))
     const recent = this.memory.filter((m) => m.t > Date.now() - 15_000), low = recent.length ? recent.reduce((a, b) => (b.free < a.free ? b : a)) : undefined
     this.fail(id, explain({ ...e, agent: this.state(id).agent, lastCommand: l.lastCommand, memory: low }))
   }
@@ -324,6 +383,7 @@ export class Manager {
     l.asks.clear(); l.waits.clear()
   }
   private fail(id: string, stop: Stop) {
+    this.goOn(this.at(id))
     this.dropWaiting(id, 'The agent stopped')
     this.closeAgents(this.state(id), 'Stopped with the main agent')
     this.emit(id, { type: 'stop', agent: 'main', stop })
@@ -343,11 +403,16 @@ export class Manager {
     const words = text.trim(), l = this.at(id), a = this.agent(id, agent)
     if (!words) throw new UserError('Write a message first.', 'empty')
     if (a.stop && a.code === 'held') { await this.resolve(id, agent, 'redirect', words); return { how: 'Sent' } }
+    l.detector.reset(agent)
     if (agent === 'main') {
-      if (l.setupFailed) throw new UserError('The setup command has to finish first. Try it again, or start without it.', 'setup')
+      if (a.stop?.cause === 'setup') throw new UserError('The setup command has to finish first. Try it again, or start without it.', 'setup')
       this.say(l, 'main', words)
+      // The start that is under way takes the message along.
+      if (l.starting) return { how: 'Sent' }
+      this.calm(id)
+      if (l.paused) return { how: 'paused' }
       const others = this.state(id).agents.some((x) => x.parent && x.code === 'work')
-      if (!l.run || (l.kitDirty && a.code !== 'work' && !others)) await this.guard(id, () => this.start(id))
+      if (!l.run || (l.kitDirty && a.code !== 'work' && !others)) await this.guard(id, () => this.begin(id))
       else l.run.send(words)
       return { how: 'Sent' }
     }
@@ -360,30 +425,53 @@ export class Manager {
 
   pause(id: string) {
     const l = this.at(id)
-    for (const a of this.state(id).agents) if (a.code === 'work') { l.run?.hold(a.id); this.emit(id, { type: 'agentState', agent: a.id, code: 'paused', now: 'Paused by you' }) }
+    l.paused = true
+    // The main agent is held even when it only waits, because a finished subagent would wake it.
+    l.run?.hold('main')
+    for (const a of this.state(id).agents) if (a.code === 'work') { if (a.id !== 'main') l.run?.hold(a.id); this.emit(id, { type: 'agentState', agent: a.id, code: 'paused', now: 'Paused by you' }) }
   }
   unpause(id: string) {
-    const l = this.at(id)
+    const l = this.at(id), idle = this.agent(id, 'main').code !== 'paused' && this.agent(id, 'main').code !== 'held'
+    this.goOn(l)
     for (const a of this.state(id).agents) if (a.code === 'paused') { this.emit(id, { type: 'agentState', agent: a.id, code: 'work', now: 'Continuing' }); l.run?.release(a.id) }
+    if (idle) l.run?.release('main')
+    const waiting = l.unsent.filter((u) => u.agent === 'main').map((u) => u.text)
+    if (waiting.length) l.run?.send(waiting.join('\n\n'))
+  }
+  private goOn(l: Live) { l.paused = false; for (const f of l.resumed.splice(0)) f() }
+  /** Opens what would otherwise stay shut: a hold that outlived its turn, or a pause with nobody left to pause. */
+  private calm(id: string, agent?: string) {
+    const l = this.at(id), agents = this.state(id).agents
+    // A subagent that finishes is about to wake the main agent, so that must not end the pause.
+    if (l.paused && (agent === undefined || agent === 'main') && !agents.some((a) => ['work', 'paused', 'held'].includes(a.code))) this.goOn(l)
+    if (l.paused) return
+    for (const a of agents) if ((agent === undefined || a.id === agent || a.id === 'main') && !['work', 'paused', 'held'].includes(a.code)) l.run?.release(a.id)
+  }
+  private unask(id: string, agent: string, why: string) {
+    const l = this.at(id)
+    for (const k of this.state(id).asks) if (k.agent === agent) { const f = l.asks.get(k.id); l.asks.delete(k.id); this.emit(id, { type: 'answered', id: k.id, answer: why }); f?.({ allow: false }) }
   }
 
   async stopAgent(id: string, agent: string) {
     const l = this.at(id), a = this.agent(id, agent)
     l.waits.get(agent)?.({ deny: 'The person stopped this agent.' }); l.waits.delete(agent)
-    for (const k of this.state(id).asks) if (k.agent === agent) { l.asks.get(k.id)?.({ allow: false }); l.asks.delete(k.id); this.emit(id, { type: 'answered', id: k.id, answer: 'The agent was stopped' }) }
+    this.unask(id, agent, 'The agent was stopped')
     if (agent !== 'main') {
       await l.run?.stopAgent(agent)
       if (this.agent(id, agent).code !== 'stopped') this.emit(id, { type: 'agentState', agent, code: 'stopped', now: 'Stopped by you' })
+      this.calm(id, agent)
       return
     }
-    if (a.code !== 'work' && a.code !== 'held' && a.code !== 'paused' && !l.run) return
+    if (a.code !== 'work' && a.code !== 'held' && a.code !== 'paused' && !l.run && !l.starting) return
+    // From here on, a start or setup that is still under way finds that it is no longer wanted.
     l.turn++
-    const run = l.run; l.run = undefined; l.pid = undefined
+    const run = l.run, setup = l.setup; l.run = undefined; l.pid = undefined; l.setup = undefined; l.starting = false
+    this.goOn(l)
     this.dropWaiting(id, 'You stopped the agent')
     this.closeAgents(this.state(id), 'Stopped by you')
     this.emit(id, { type: 'agentState', agent: 'main', code: 'stopped', now: 'Stopped by you' })
-    await run?.stop()
-    await end(l.marks).catch(() => {})
+    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await end(l.marks).then(() => true, () => false)].every((x) => x !== false)
+    if (!clean) this.emit(id, { type: 'item', agent: 'main', item: { id: `left-${Date.now()}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Vain stopped the agent, but could not list the programs on this computer. Something the agent started may still be running.' } })
     await this.settle(id)
   }
 
@@ -400,15 +488,17 @@ export class Manager {
       else l.run?.release(agent, action === 'redirect' ? words : undefined)
       return {}
     }
-    if (action === 'retry-setup') { this.emit(id, { type: 'cleared', agent: 'main', how: 'Trying the setup again' }); void this.guard(id, () => this.prepare(id)); return {} }
+    if (l.starting) return {}
+    if (action === 'retry-setup') { this.emit(id, { type: 'cleared', agent: 'main', how: 'Trying the setup again' }); void this.guard(id, () => this.begin(id)); return {} }
     if (action === 'ask-first') this.emit(id, { type: 'approvals', approvals: 'ask' })
     if (action === 'ask-first' || action === 'skip-setup' || action === 'resume' || action === 'redirect') {
       if (a.id !== 'main') throw new UserError('Only the main agent can be resumed.', 'notmain')
-      if (l.run || a.code === 'work') return {}
+      if (l.run || l.starting || a.code === 'work') return {}
+      if (action === 'skip-setup') l.skipSetup = true
       if (words) this.say(l, 'main', words)
       this.emit(id, { type: 'cleared', agent: 'main', how: 'Starting' })
       if (action === 'resume') this.agents = await this.recheck()
-      await this.guard(id, () => this.start(id))
+      if (!l.starting) await this.guard(id, () => this.begin(id))
       return {}
     }
     throw new UserError('Vain does not know that action.', 'action')
@@ -450,27 +540,37 @@ export class Manager {
 
   async changes(id: string): Promise<FileDiff[]> { const s = this.state(id); await this.settle(id); return changes(s.dir, s.base, this.at(id).snaps.last) }
 
-  async commit(id: string, message: string) {
+  async commit(id: string, message: string, include: string[] = []) {
     const s = this.state(id), c = sessionCode(s)
     if (c === 'work' || c === 'paused' || c === 'stuck' || c === 'ask') throw new UserError('Wait until the agents finish, or stop them, before you commit.', 'busy')
     if (!message.trim()) throw new UserError('Write a commit message first.', 'empty')
     await this.settle(id)
-    const r = await commit(s.dir, message.trim())
+    const r = await this.at(id).snaps.lock(() => commit(s.dir, message.trim(), include, this.at(id).snaps.skipped))
     this.emit(id, { type: 'committed', commit: r.commit })
     return { commit: r.commit, branch: r.branch, merge: `git merge ${r.branch}` }
   }
 
   async archive(id: string, force = false) {
-    const s = this.state(id)
-    const n = fs.existsSync(s.dir) ? await uncommitted(s.dir) : 0
-    if (n && !force) throw new UserError(`${plural(n, 'file')} ${n === 1 ? 'has' : 'have'} changes that are not committed. Archiving deletes them.`, 'uncommitted')
-    await this.stopAgent(id, 'main')
-    const l = this.at(id)
+    const s = this.state(id), l = this.at(id)
+    if (!force) {
+      const lost: string[] = []
+      if (alive(s) || l.starting) lost.push('It is still working. Archiving stops it.')
+      if (fs.existsSync(s.dir)) try {
+        const x = await atRisk(s.dir, s.branch), copied = new Set(s.setup?.copy)
+        const own = x.ignored.filter((f) => !copied.has(f))
+        if (x.files) lost.push(`${plural(x.files, 'file')} ${x.files === 1 ? 'has' : 'have'} changes that are not committed. Archiving deletes them.`)
+        if (x.commits) lost.push(`${plural(x.commits, 'commit')} ${x.commits === 1 ? 'is' : 'are'} on no branch, because the agent left ${s.branch}. Archiving loses them.`)
+        if (own.length) lost.push(`Files that Git ignores are deleted too: ${own.slice(0, 5).join(', ')}${own.length > 5 ? ` and ${own.length - 5} more` : ''}.`)
+      } catch (e) { lost.push(`Vain could not check what would be lost. ${(e as Error).message}`) }
+      if (lost.length) throw new UserError(lost.join(' '), 'uncommitted')
+    }
+    await this.stopAgent(id, 'main').catch((e) => console.error('stopping before archiving failed', id, e))
     while (l.snapping) await l.snapping
     this.live.delete(id)
     await removeWorktree(s.repo, s.dir, id)
     fs.rmSync(path.join(this.store.dir, 'worktrees', id), { recursive: true, force: true })
     this.emit(id, { type: 'archived' })
+    this.store.forget(id)
     this.push({ push: 'gone', session: id })
     this.push({ push: 'procs', procs: this.procs() })
   }
@@ -480,11 +580,18 @@ export class Manager {
     const s = this.state(id), l = this.at(id)
     if (s.agents.some((a) => a.code === 'work' || a.code === 'held' || a.code === 'paused')) throw new UserError('Wait until the agents finish, or stop them, before you start a new conversation.', 'busy')
     if (!text.trim()) throw new UserError('The handover is empty.', 'empty')
-    await l.run?.stop(); l.run = undefined; l.turn++
+    l.turn++; const run = l.run; l.run = undefined; l.starting = true
+    await run?.stop()
+    l.starting = false
+    await this.guard(id, () => this.anew(id, text.trim(), 'A new conversation starts here, with the handover you approved'))
+  }
+  private async anew(id: string, text: string, note: string) {
+    const l = this.at(id)
     this.emit(id, { type: 'handover', at: Date.now() })
-    this.emit(id, { type: 'item', agent: 'main', item: { id: `h-${Date.now()}`, kind: 'note', text: 'A new conversation starts here, with the handover you approved', cat: 'chat', end: Date.now() } })
-    this.say(l, 'main', text.trim())
-    await this.guard(id, () => this.start(id))
+    this.emit(id, { type: 'item', agent: 'main', item: { id: `h-${Date.now()}`, kind: 'note', text: note, cat: 'chat', end: Date.now() } })
+    this.say(l, 'main', text)
+    l.skipSetup = true
+    await this.begin(id)
   }
 
   detail(id: string, agent: string, item: string) { return { text: this.agent(id, agent).items.find((i) => i.id === item)?.detail ?? '' } }
@@ -512,33 +619,33 @@ export class Manager {
     if (this.polling) return
     this.polling = true
     try {
-      const running = [...this.live.values()].filter((l) => l.run && l.pid)
+      const running = [...this.live.values()].filter((l) => (l.run && l.pid) || l.setup)
       const m = await memory()
       this.memory = [...this.memory.filter((x) => x.t > Date.now() - 30_000), { t: Date.now(), ...m }]
       if (!running.length && ![...this.live.values()].some((l) => l.procs.some((p) => p.state === 'running'))) { this.saveMarks([]); return }
       const list = await all(), before = JSON.stringify(this.procs())
       for (const l of this.live.values()) this.watch(l, list)
-      this.saveMarks([...this.live.values()].flatMap((l) => (l.run ? l.marks : [])))
+      this.saveMarks([...this.live.values()].flatMap((l) => (l.run || l.setup ? l.marks : [])))
       if (JSON.stringify(this.procs()) !== before) this.push({ push: 'procs', procs: this.procs() })
-      for (const l of running) this.rest(l)
+      for (const l of running) if (l.run) this.rest(l)
     } catch (e) { console.error('watching processes failed', e) } finally { this.polling = false }
   }
   private marked = ''
   private saveMarks(marks: Mark[]) { const t = JSON.stringify(marks.map(({ pid, start }) => ({ pid, start }))); if (t !== this.marked) { this.marked = t; this.store.writeJson('running.json', { marks: JSON.parse(t) }) } }
 
   private watch(l: Live, list: P[]) {
-    const now = Date.now(), t = l.pid && l.run ? tree(list, l.pid) : []
+    const now = Date.now(), root = l.run ? l.pid : l.setup, t = root ? tree(list, root) : []
     if (t.length) l.marks = t.map(({ pid, start }) => ({ pid, start }))
     const pids = new Map<string, number>(), procs: Proc[] = [], taken = new Set<string>()
     const servers = this.store.sessions.get(l.id)?.kit.filter((k) => k.kind === 'mcp' && k.on) ?? []
-    for (const c of t.filter((p) => p.ppid === l.pid)) {
+    for (const c of t.filter((p) => p.ppid === root)) {
       if (!l.born.has(c.pid)) l.born.set(c.pid, now)
-      const sub = tree(list, c.pid), args = squash(sub.map((p) => p.args).join(' '))
-      const b = [...l.bg.values()].find((x) => x.state === 'running' && !taken.has(x.id) && x.command && args.includes(squash(x.command)))
+      const sub = tree(list, c.pid), args = squash(hide(sub.map((p) => p.args).join(' ')))
+      const b = [...l.bg.values()].find((x) => x.state === 'running' && !taken.has(x.id) && x.command && args.includes(squash(hide(x.command))))
       const since = l.born.get(c.pid)!
       if (!b && now - since < 1_500) continue
       if (b) taken.add(b.id)
-      const id = b ? `bg-${b.id}` : `p-${c.pid}`, name = b?.command ?? label(sub)
+      const id = b ? `bg-${b.id}` : `p-${c.pid}`, name = hide(b?.command ?? label(sub))
       const server = !b && servers.find((k) => squash(k.desc).length > 4 && args.includes(squash(k.desc.replace(/^[^:]*: /, ''))))
       pids.set(id, c.pid)
       procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: server ? 'server' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
@@ -547,7 +654,7 @@ export class Manager {
     // Background commands that have ended stay on the list, so a person can see how they went.
     for (const b of l.bg.values()) if (!taken.has(b.id) && b.command) {
       if (b.state === 'running' && now - b.since > 4_000) { b.state = 'exited'; b.until = now }
-      procs.push({ id: `bg-${b.id}`, session: l.id, command: oneLine(b.command, 300), kind: 'command', state: b.state, ok: b.ok, since: b.since, until: b.until, hasLog: !!b.log })
+      procs.push({ id: `bg-${b.id}`, session: l.id, command: oneLine(hide(b.command), 300), kind: 'command', state: b.state, ok: b.ok, since: b.since, until: b.until, hasLog: !!b.log })
     }
     l.procs = procs.slice(-40); l.pidOf = pids
   }
@@ -560,7 +667,7 @@ export class Manager {
     void run?.stop()
   }
 
-  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; await l.run?.stop(); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
+  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; this.goOn(l); if (l.setup) await endTree(l.setup); await l.run?.stop(); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
 }
 interface Live { pidOf?: Map<string, number> }
 

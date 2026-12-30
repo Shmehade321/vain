@@ -12,7 +12,7 @@ const base = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 export function NewSession() {
   const [text, setText] = useState(kept.text), [folder, setFolder] = useState(app.settings.recents[0] ?? ''), [repo, setRepo] = useState<RepoInfo>(), [problem, setProblem] = useState<string>()
   const [agent, setAgent] = useState<AgentKind>('claude'), [approvals, setApprovals] = useState<Approvals>('ask'), [model, setModel] = useState('')
-  const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false)
+  const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false), [trust, setTrust] = useState(false)
   const touched = useRef(false)
 
   useEffect(() => {
@@ -28,6 +28,7 @@ export function NewSession() {
     }, (e: Error) => on && setProblem(e.message))
     return () => { on = false }
   }, [folder])
+  useEffect(() => { if (repo) setTrust(repo.brings[agent].allowed && repo.brings[agent].what.length > 0) }, [repo, agent])
   useEffect(() => { if (repo) setModel(app.settings.repos[repo.root]?.model?.[agent] ?? '') }, [repo, agent])
   useEffect(() => {
     if (!repo) return
@@ -45,7 +46,7 @@ export function NewSession() {
   const start = async () => {
     if (!repo || !text.trim() || busy) return
     setBusy(true)
-    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now }))
+    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now, trust }))
     setBusy(false)
     if (r) { kept.text = ''; set({ view: { at: 'session', id: r.id }, tab: 'Subagents' }) }
   }
@@ -61,7 +62,10 @@ export function NewSession() {
     {problem && <div class="card bad" role="alert"><p>{problem}</p></div>}
     {info && !info.found && <div class="card need"><h3>Vain cannot find {AGENT[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
     {info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
-    {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}</p>}
+    {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}</p>}
+    {repo && repo.brings[agent].what.length > 0 && <section class="card need"><h3>This repository brings its own {AGENT[agent]} settings</h3><p>They can run programs without asking you. Allow them only if you trust the people who wrote them.</p>
+      <div class="proof">{repo.brings[agent].what.map((b) => <div key={b.file}><span class="mono">{b.file}</span><span>{b.does}</span></div>)}</div>
+      <label class="option"><input type="checkbox" checked={trust} onChange={() => setTrust(!trust)} /><span><b>Allow them</b> <span class="hint">{agent === 'claude' ? 'Otherwise the agent gets the written instructions in CLAUDE.md, and nothing else from these settings or the repository’s skills.' : 'Otherwise Codex starts without them.'} Vain asks again when they change.</span></span></label></section>}
     <section><div class="title"><h3>What it starts with</h3><span aria-live="polite">{kit === undefined ? (repo ? 'Looking for tools' : '') : kit.length ? `${chosen.filter((k) => k.on).length} of ${kit.length} loaded${out ? `, about ${tokens(out)} tokens left out` : ''}` : ''}</span></div>
       <p class="hint">{kit?.length ? 'Vain picks from your words as you type. Any switch you flip is remembered for this folder.' : kit ? 'No extra tools or skills are installed for this agent. Its own file and command tools are always there.' : 'Choose a folder to see the tools and skills it can use.'}</p>
       {sorted.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={<>{k.why}{k.kind === 'mcp' ? <span class="kind"> · Tool server</span> : null}</>} extra={k.tokens ? `about ${tokens(k.tokens)}` : ''} flip={() => setNow({ ...now, [k.id]: !k.on })} />)}

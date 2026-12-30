@@ -22,7 +22,7 @@ export interface SessionState extends Omit<Created, 'kit'> {
   agents: AgentState[]
   asks: Ask[]
   native?: string
-  snapshot: { n: number; commit: string; files: number; plus: number; minus: number }
+  snapshot: { n: number; commit: string; files: number; plus: number; minus: number; skipped?: string[] }
   handoverAt: number
   committed?: string
   archived: boolean
@@ -56,8 +56,8 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
     case 'now': agent(e.agent, (a) => ({ ...a, now: e.now })); break
     case 'item': agent(e.agent, (a) => ({ ...a, items: [...a.items, { ...e.item, t: e.t }], now: e.item.kind === 'tool' ? doing(e.item) : a.now })); break
     case 'itemDone': agent(e.agent, (a) => ({ ...a, items: a.items.map((i) => (i.id === e.id ? { ...i, end: e.t, ...e.patch } : i)) })); break
-    case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window } })); break
-    case 'snapshot': next.snapshot = { n: e.n, commit: e.commit, files: e.files, plus: e.plus, minus: e.minus }; next.committed = undefined; break
+    case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window, cost: e.usage.cost ?? a.usage.cost, exact: e.usage.exact ?? a.usage.exact } })); break
+    case 'snapshot': next.snapshot = { n: e.n, commit: e.commit, files: e.files, plus: e.plus, minus: e.minus, skipped: e.skipped }; if (e.n !== s.snapshot.n) next.committed = undefined; break
     case 'ask': next.asks = [...s.asks.filter((a) => a.id !== e.ask.id), e.ask]; break
     case 'answered': next.asks = s.asks.filter((a) => a.id !== e.id); break
     case 'stop':

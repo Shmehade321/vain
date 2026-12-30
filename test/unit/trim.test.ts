@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { cases } from '../../trimmer/cases.ts'
 import { bloodTrimmer, mayTrim, trim, trimText } from '../../src/service/trim.ts'
@@ -32,12 +34,13 @@ describe('trim', () => {
     const r = await trim(big(), 8000, '/data/out put.txt')
     expect(r.trimmed).toBe(true); expect(r.text).toContain('/data/out put.txt'); expect(r.text.length).toBeLessThan(3000)
   })
-  test.each([['missing', '/nope/x'], ['failing', '/bin/false'], ['silent', '/bin/true']])('a %s trimmer falls back', async (_n, bin) => {
+  const win = process.platform === 'win32'
+  test.each([['missing', '/nope/x'], ...(win ? [] : [['failing', 'false'], ['silent', 'true']])])('a %s trimmer falls back', async (_n, bin) => {
     const r = await trim(big('\nerror: last'), 8000, '/x', bin)
     expect(r.trimmed).toBe(true); expect(r.text).toContain('error: last')
   })
-  test('a hanging trimmer is given up on', async () => {
-    const f = '/tmp/vain-hang.sh'; fs.writeFileSync(f, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
+  test.skipIf(win)('a hanging trimmer is given up on', async () => {
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vain-hang-')), 'hang.sh'); fs.writeFileSync(f, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
     const t = Date.now(); const r = await trim(big(), 8000, '/x', f)
     expect(r.trimmed).toBe(true); expect(Date.now() - t).toBeLessThan(5000)
   }, 10_000)

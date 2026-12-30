@@ -9,6 +9,7 @@ import { claudeCatalog, front, hide } from '../../src/service/catalog.ts'
 import { direct, older, tidy, which } from '../../src/service/find.ts'
 import { all, end, endTree, label, parsePs, parseWindows, tree } from '../../src/service/procs.ts'
 import { type Handlers, Server } from '../../src/service/server.ts'
+import { brought } from '../../src/service/trust.ts'
 
 let dir: string
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vain unit-')) })
@@ -26,6 +27,16 @@ describe('processes', () => {
     const t = tree([p(0, 0), p(1, 0), p(2, 1, '/bin/bash -c "npm run dev"'), p(3, 2, 'npm run dev'), p(9, 8), p(8, 9)], 2)
     expect(t.map((x) => x.pid)).toEqual([2, 3]); expect(label(t)).toBe('npm run dev'); expect(tree([p(9, 8), p(8, 9)], 8).map((x) => x.pid)).toEqual([8, 9])
   })
+  it('does not take an older program for a child when Windows reuses an id', () => {
+    const p = (pid: number, ppid: number, at: number) => ({ pid, ppid, at, args: 'x', cpu: 0, memory: 0, start: String(at) })
+    expect(tree([p(10, 1, 500), p(11, 10, 600), p(12, 10, 100), p(13, 12, 700)], 10).map((x) => x.pid)).toEqual([10, 11])
+  })
+  it('lists the programs of this computer', async () => { expect((await all()).find((p) => p.pid === process.pid)).toBeTruthy() }, 30_000)
+  it.skipIf(process.platform === 'win32')('ends the program itself even when the system lists nothing', async () => {
+    put('bin/ps', '#!/bin/sh\nexit 0\n'); fs.chmodSync(path.join(dir, 'bin/ps'), 0o755); const old = process.env.PATH, c = spawn('/bin/sleep', ['79'], { stdio: 'ignore' }), gone = new Promise((r) => c.on('exit', r))
+    process.env.PATH = `${dir}/bin:${old}`; try { await expect(all()).rejects.toThrow('empty'); expect(await endTree(c.pid!)).toBe(false) } finally { process.env.PATH = old }
+    await gone
+  })
   it.skipIf(process.platform === 'win32')('ends a real tree, and spares a process whose id was reused', async () => {
     const c = spawn('/bin/sh', ['-c', 'sleep 77 & sleep 78'], { stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 200))
     const t = tree(await all(), c.pid!); expect(t.length).toBe(3)
@@ -38,6 +49,10 @@ describe('finding programs', () => {
   it('compares versions', () => { expect(older('2.1.99', '2.1.326')).toBe(true); expect(older('2.1.326', '2.1.326')).toBe(false); expect(older('3.0.0', '2.9.9')).toBe(false) })
   it('drops the variables that would confuse an agent', () => { expect(Object.keys(tidy({ ELECTRON_RUN_AS_NODE: '1', VAIN_DATA: 'x', CLAUDECODE: '1', PATH: 'p', CLAUDE_CODE_USE_BEDROCK: '1' }))).toEqual(['PATH', 'CLAUDE_CODE_USE_BEDROCK']) })
   it.skipIf(process.platform === 'win32')('finds only files it can run', () => { put('a/tool', '#!/bin/sh'); put('b/tool', '#!/bin/sh'); fs.chmodSync(path.join(dir, 'b/tool'), 0o755); expect(which('tool', { PATH: `${dir}/a:${dir}/b` })).toBe(path.join(dir, 'b/tool')) })
+  it('finds a program behind a .cmd file that also names node.exe', () => {
+    put('codex.cmd', '@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\nendLocal & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n')
+    expect(direct(path.join(dir, 'codex.cmd'), { PATH: '' }).args).toEqual([path.join(dir, 'node_modules/@openai/codex/bin/codex.js')])
+  })
   it('starts the program behind a Windows .cmd file', () => {
     put('claude.cmd', '@ECHO off\r\nSETLOCAL\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n')
     const d = direct(path.join(dir, 'claude.cmd'), { PATH: '' }); expect(d.args[0]).toBe(path.join(dir, 'node_modules/@anthropic-ai/claude-code/cli.js')); expect(d.cmd).toMatch(/node/)
@@ -56,6 +71,16 @@ describe('catalog', () => {
     expect(c.servers.mine).toEqual({ command: 'node', args: ['--token', 'abc', `${path.join(dir, 'home')}/x`] })
     const t = JSON.stringify(c.kit); expect(t).not.toContain('secret@example.com'); expect(t).not.toContain('abc'); expect(t).not.toContain(':pw')
     expect(hide('x --api-key=123 y')).toBe('x --api-key=… y')
+    for (const t of ['curl -H "Authorization: Bearer abc123"', 'X-Api-Key: abc123', 'run ghp_abc123abc123abc', 'https://a:abc123@h', 'x?token=abc123']) expect(hide(t), t).not.toContain('abc123')
+  })
+})
+
+describe('repository settings', () => {
+  it('names what would start by itself, and asks again when it changes', () => {
+    put('.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(x)'] }, model: 'x' })); expect(brought(dir, 'claude')).toEqual({ what: [] })
+    put('.claude/settings.json', JSON.stringify({ hooks: { a: 1 } })); const one = brought(dir, 'claude'); expect(one.what).toEqual([{ file: '.claude/settings.json', does: 'commands that run by themselves' }])
+    put('.claude/settings.json', JSON.stringify({ hooks: { a: 2 } })); expect(brought(dir, 'claude').print).not.toBe(one.print); expect(brought(dir, 'codex').what).toEqual([])
+    put('.codex/config.toml', '[mcp_servers.x]\ncommand = "y"'); expect(brought(dir, 'codex').what[0]!.does).toBe('tool servers')
   })
 })
 

@@ -3,14 +3,14 @@ import type { Choice } from './picker.ts'
 import type { SessionState } from './state.ts'
 import type { Settings } from './settings.ts'
 
-export const PROTOCOL = 1
+export const PROTOCOL = 2
 
 export interface Proc { id: string; session: string; command: string; state: 'running' | 'exited'; ok?: boolean; since: number; until?: number; cpu?: number; memory?: number; hasLog: boolean; kind: 'command' | 'server' }
 export interface AgentInfo { kind: AgentKind; found: boolean; path?: string; version?: string; tooOld?: string; signedIn?: boolean; account?: string; envKey: boolean; error?: string; hasKey: boolean }
-export interface RepoInfo { root: string; name: string; branch: string; dirty: number; setup: Setup; ignored: string[] }
+export interface RepoInfo { root: string; name: string; branch: string; dirty: number; setup: Setup; ignored: string[]; /** What the repository's own agent settings would run, and whether the person allowed that. */ brings: Record<AgentKind, { what: { file: string; does: string }[]; allowed: boolean }> }
 export interface FileDiff { path: string; old?: string; status: 'added' | 'changed' | 'deleted' | 'renamed'; plus: number; minus: number; binary: boolean; hunks: string; cut: boolean }
 export interface Limits { agent: AgentKind; text: string; percent?: number; resets?: number }
-export interface NewSession { repo: string; prompt: string; agent: AgentKind; model?: string; approvals: Approvals; setup: Setup; kit: KitItem[]; remember: Record<string, boolean> }
+export interface NewSession { repo: string; prompt: string; agent: AgentKind; model?: string; approvals: Approvals; setup: Setup; kit: KitItem[]; remember: Record<string, boolean>; trust?: boolean }
 
 /** What the window can ask the service to do. */
 export interface Methods {
@@ -21,7 +21,7 @@ export interface Methods {
   'session.send': (p: { id: string; agent: string; text: string }) => { how: string }
   'session.pause': (p: { id: string }) => null
   'session.unpause': (p: { id: string }) => null
-  'session.commit': (p: { id: string; message: string }) => { commit: string; branch: string; merge: string }
+  'session.commit': (p: { id: string; message: string; include?: string[] }) => { commit: string; branch: string; merge: string }
   'session.archive': (p: { id: string; force?: boolean }) => null
   'session.changes': (p: { id: string }) => FileDiff[]
   'session.kit': (p: { id: string; item: string; on: boolean }) => null
