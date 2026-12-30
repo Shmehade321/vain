@@ -34,6 +34,11 @@ describe('processes', () => {
     const p = (pid: number, ppid: number, at: number) => ({ pid, ppid, at, args: 'x', cpu: 0, memory: 0, start: String(at) })
     expect(tree([p(10, 1, 500), p(11, 10, 600), p(12, 10, 100), p(13, 12, 700)], 10).map((x) => x.pid)).toEqual([10, 11])
   })
+  it('names Windows programs without their folders', () => {
+    const p = (pid: number, args: string) => ({ pid, ppid: pid - 1, args, cpu: 0, memory: 0, start: '1' }), sh = '"C:\\Program Files\\Git\\bin\\bash.exe" -c "npm run dev"'
+    expect(label([p(1, sh), p(2, 'C:\\Program Files\\nodejs\\node.exe server.js --port 3000')])).toBe('node server.js --port 3000'); expect(label([p(1, sh)])).toBe('bash -c "npm run dev"')
+    expect(label([p(1, '/bin/sh -c x'), p(2, '/usr/local/bin/node a.js')])).toBe('/usr/local/bin/node a.js')
+  })
   it('lists the programs of this computer', async () => { expect((await all()).find((p) => p.pid === process.pid)).toBeTruthy() }, 30_000)
   it.skipIf(process.platform === 'win32')('ends the program itself even when the system lists nothing', async () => {
     put('bin/ps', '#!/bin/sh\nexit 0\n'); fs.chmodSync(path.join(dir, 'bin/ps'), 0o755); const old = process.env.PATH, c = spawn('/bin/sleep', ['79'], { stdio: 'ignore' }), gone = new Promise((r) => c.on('exit', r))

@@ -15,7 +15,7 @@ function AskCard({ s, ask, more }: { s: SessionState; ask: Ask; more: number }) 
   const reply = async (answer: 'allow' | 'always' | 'deny', text?: string, answers?: Record<string, string>) => { if (!ready) return; setReady(false); if ((await attempt(() => call('ask.answer', { id: s.id, ask: ask.id, answer, text, answers }))) === undefined) setReady(true) }
   const value = (q: string) => [...(chosen[q] ?? []), ...(other[q]?.trim() ? [other[q]!.trim()] : [])].join(', ')
   return <section class="card need" aria-label="Needs you">
-    <h3>{ask.title}</h3>
+    <h3>{ask.kind === 'question' ? (ask.questions!.length > 1 ? `${ask.questions!.length} questions for you` : 'A question for you') : ask.title}</h3>
     <p class="hint">{[from && from.id !== 'main' ? `Asked by ${from.name}` : '', more ? `${plural(more, 'more question')} after this` : ''].filter(Boolean).join('. ')}</p>
     {ask.kind === 'question' ? <>
       {ask.questions!.map((q) => <fieldset key={q.question}><legend>{q.question}</legend>

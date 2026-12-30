@@ -77,11 +77,18 @@ export async function memory(): Promise<{ free: number; total: number }> {
   try { return { free: (await run('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2_000 })).out.trim() === '4' ? 0 : total, total } } catch { return { free: total, total } }
 }
 
-const SHELL = /^(\S*\/)?-?(ba|z|da|fi)?sh(\.exe)?(\s|$)|^\S*(cmd|powershell|pwsh)(\.exe)?"?(\s|$)/i
+const SHELL = /^-?((ba|z|da|fi)?sh|cmd|powershell|pwsh|conhost)$/i
+/** Splits a command line into the program and the rest. Windows gives the program with its whole path, often quoted. */
+function program(args: string): { name: string; rest: string; windows: boolean } {
+  const m = /^"([^"]+)"([\s\S]*)$/.exec(args) ?? /^([A-Za-z]:\\.*?\.exe)(?=\s|$)([\s\S]*)$/i.exec(args) ?? /^(\S+)([\s\S]*)$/.exec(args)
+  return m ? { name: m[1]!.replace(/^.*[\\/]/, '').replace(/\.exe$/i, ''), rest: m[2]!.trim(), windows: /\\|\.exe$/i.test(m[1]!) } : { name: args, rest: '', windows: false }
+}
 /** The part of a tree a person would recognize: the first program that is not a shell. */
 export function label(t: P[]): string {
-  const p = t.find((x) => !SHELL.test(x.args)) ?? t[0]
-  return p ? p.args.replace(os.homedir(), '~') : ''
+  const p = t.find((x) => !SHELL.test(program(x.args).name)) ?? t[0]
+  if (!p) return ''
+  const w = program(p.args)
+  return (w.windows ? `${w.name} ${w.rest}`.trim() : p.args).replace(os.homedir(), '~')
 }
 export const readTail = (file: string, max = 200_000): string => {
   const fd = fs.openSync(file, 'r')
