@@ -1,0 +1,95 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { account } from '../../src/service/accounts.ts'
+import { inspect, loginEnv } from '../../src/service/find.ts'
+import { Manager } from '../../src/service/manager.ts'
+import { Store } from '../../src/service/store.ts'
+import type { NewSession } from '../../src/shared/protocol.ts'
+import { sessionCode } from '../../src/shared/state.ts'
+import type { Fake, Script } from '../fakes/anthropic.ts'
+import { openai } from '../fakes/openai.ts'
+import { env, until, world, type World } from '../fakes/world.ts'
+
+let w: World, api: Fake, m: Manager
+const saved = { ...process.env }
+beforeEach(async () => {
+  w = world('codex'); api = await openai(() => ({ text: 'ok' }))
+  const e = env(w, { STUB_KEY: 'x' })
+  for (const k of Object.keys(process.env)) delete process.env[k]
+  Object.assign(process.env, e)
+  fs.writeFileSync(path.join(w.home, '.codex/config.toml'), `model = "gpt-5.2-codex"\nmodel_provider = "stub"\n[model_providers.stub]\nname = "stub"\nbase_url = "${api.url}"\nenv_key = "STUB_KEY"\nwire_api = "responses"\nrequest_max_retries = 1\nstream_max_retries = 1\n[mcp_servers.idle]\ncommand = "cat"\n`)
+  for (const n of ['deploy', 'write-docs']) { fs.mkdirSync(path.join(w.home, '.codex/skills', n), { recursive: true }); fs.writeFileSync(path.join(w.home, '.codex/skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: SKILLTEXT-${n}\n---\nbody`) }
+  await loginEnv(true); m = new Manager(new Store(w.data), () => {}, 400); m.agents = [await inspect('codex', undefined, false)]
+})
+afterEach(async () => { await m.close(); api.close(); Object.assign(process.env, saved); w.clean() })
+
+const begin = async (script: Script, over: Partial<NewSession> = {}) => { api.script = script; return (await m.create({ repo: w.repo, prompt: 'MAINTASK fix the cart', agent: 'codex', approvals: 'ask', setup: { copy: [], command: '' }, kit: [], remember: {}, ...over })).id }
+const s = (id: string) => m.store.sessions.get(id)!
+const main = (id: string) => s(id).agents[0]!
+const finished = (id: string) => until(() => sessionCode(s(id)) === 'ready', `the session to finish: ${JSON.stringify(main(id).stop)}`)
+const outs = (b: any) => b.input.filter((i: any) => /call_output$/.test(i.type)).length
+const run = (cmd: string) => ({ name: 'exec_command', input: { cmd } })
+const approve = (id: string) => { const t = setInterval(() => { const st = m.store.sessions.get(id); for (const a of st?.asks ?? []) if (a.kind === 'command') m.answer(id, a.id, 'allow') }, 50); return () => clearInterval(t) }
+const patch = (t: string) => run(`apply_patch <<'EOF'\n*** Begin Patch\n${t}\n*** End Patch\nEOF`)
+
+describe('real Codex', () => {
+  it('runs a turn: commands, patches, output limit, usage, undo', async () => {
+    const id = await begin((b) => [{ text: 'Looking.', tools: [run('seq 1 20000')] }, { tools: [patch('*** Update File: cart.js\n@@\n-export const total = (a, b) => a + b\n+export const total = (a, b) => a - b\n*** Add File: new.js\n+hi')] }][outs(b)] ?? { text: 'done' })
+    const stop = approve(id); await finished(id); stop()
+    const cmd = main(id).items.find((i) => i.verb === 'Ran')!; expect(cmd).toMatchObject({ text: 'seq 1 20000', ok: true })
+    expect(JSON.stringify(api.reqs[1].input).length).toBeLessThan(JSON.stringify(api.reqs[0].input).length + 14_000)
+    expect(main(id).usage.context).toBeGreaterThan(500); expect(main(id).items.at(-1)!.text).toBe('done')
+    expect((await m.changes(id)).map((f) => f.path)).toEqual(['cart.js', 'new.js'])
+    expect((await m.resolve(id, 'main', 'undo')).restored!.sort()).toEqual(['cart.js', 'new.js']); expect(await m.changes(id)).toEqual([])
+  })
+
+  it('asks before a command and passes on a refusal', async () => {
+    const id = await begin((b) => (outs(b) ? { text: 'ok' } : { tools: [run('touch asked')] }))
+    const ask = await until(() => s(id).asks[0], 'the question'); expect(ask).toMatchObject({ kind: 'command', body: 'touch asked' })
+    m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false)
+  })
+
+  it('holds a loop, then continues with the words of the person', async () => {
+    const id = await begin((b) => JSON.stringify(b.input).includes('Use port 4100') ? { text: 'fixed' } : { tools: [run('echo "Error: port in use"; exit 3')] }); const stop = approve(id)
+    await until(() => main(id).stop, 'the hold'); expect(main(id).stop!.cause).toBe('loop'); await new Promise((r) => setTimeout(r, 800)); const n = api.reqs.length; await new Promise((r) => setTimeout(r, 1000)); expect(api.reqs.length).toBe(n); expect(main(id).code).toBe('held')
+    await m.resolve(id, 'main', 'redirect', 'Use port 4100'); await finished(id); stop(); expect(main(id).items.at(-1)!.text).toBe('fixed')
+  })
+
+  it('pauses the main agent and its subagents, and continues them', async () => {
+    const child = (b: any) => JSON.stringify(b.input).includes('SUBTASK') && !JSON.stringify(b.input).includes('MAINTASK')
+    const id = await begin((b) => {
+      if (child(b)) return { tools: [run('sleep 0.3; echo tick')] }
+      const spawn = b.tools.flatMap((t: any) => t.tools ?? []).find((t: any) => t.name === 'spawn_agent')
+      
+      return outs(b) ? { tools: [run('sleep 0.3; echo tock')] } : { tools: [{ name: spawn?.name ?? 'spawn_agent', input: { message: 'SUBTASK tick', agent_type: 'default' }, namespace: 'multi_agent_v1' }] }
+    }); const stop = approve(id)
+    const sub = await until(() => s(id).agents[1], 'the subagent'); await until(() => s(id).agents[1]!.items.length > 1, 'its steps'); expect(sub.name).not.toBe('')
+    m.pause(id); await new Promise((r) => setTimeout(r, 1200)); const n = api.reqs.length; await new Promise((r) => setTimeout(r, 1200)); expect(api.reqs.length).toBe(n); expect(sessionCode(s(id))).toBe('paused')
+    m.unpause(id); await until(() => api.reqs.length > n + 3, 'more steps'); await m.stopAgent(id, s(id).agents[1]!.id); expect(s(id).agents[1]!.code).toBe('stopped')
+    api.script = () => ({ text: 'end' }); await finished(id); stop()
+  })
+
+  it('names the cause of refused sign-in, limits and lost connections, and resumes', async () => {
+    const id = await begin(() => ({ status: 401, text: 'bad key' })); await until(() => main(id).stop, 'the stop'); expect(main(id).stop!.cause).toBe('signedout')
+    for (const [r, cause] of [[{ status: 429, error: 'insufficient_quota', text: 'quota' }, 'limit'], [{ drop: true }, 'network']] as const) {
+      api.script = () => r; await m.resolve(id, 'main', 'resume'); await until(() => main(id).code === 'failed', cause); expect(main(id).stop!.cause).toBe(cause)
+    }
+    api.script = (b) => ({ text: JSON.stringify(b.input).includes('MAINTASK') ? 'I remember' : 'I forgot' }); await m.resolve(id, 'main', 'resume'); await finished(id); expect(main(id).items.at(-1)!.text).toBe('I remember')
+  })
+
+  it('lists and loads only the chosen skills and servers, and reads the account from Codex', async () => {
+    const c = await m.catalog(w.repo, 'codex'); expect(c.kit.map((k) => k.id)).toEqual(expect.arrayContaining(['mcp:idle', 'skill:deploy', 'skill:write-docs']))
+    const id = await begin(() => ({ text: 'ok' }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'deploy', why: '' })) }); await finished(id)
+    const all = JSON.stringify(api.reqs[0]); expect(all).toContain('deploy/SKILL.md'); expect(all).not.toContain('write-docs/SKILL.md')
+    expect(execFileSync('ps', ['-axo', 'ppid,args'], { encoding: 'utf8' }).split('\n').filter((l) => /\d+ cat$/.test(l))).toEqual([])
+    expect(await account(m.agents[0]!, await loginEnv(), w.repo)).toMatchObject({ signedIn: true, account: 'Own provider' })
+  })
+
+  it('uses an API key without storing it', async () => {
+    const key = 'sk-proj-SECRETSECRET02'; m.keys.codex = key; m.settings.auth.codex = 'key'; process.env.OPENAI_BASE_URL = api.url; await loginEnv(true)
+    const id = await begin(() => ({ text: `key ${key}` })); await finished(id); expect(main(id).items.at(-1)!.text).toBe('key [key]')
+    const files = fs.readdirSync(w.data, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)); expect(files.filter((f) => fs.readFileSync(f).includes(key))).toEqual([])
+  })
+})

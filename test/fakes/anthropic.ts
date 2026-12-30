@@ -1,7 +1,7 @@
 import http from 'node:http'
 
 /** A stand-in for the Anthropic Messages API, so tests can drive the real Claude Code program without a model. */
-export interface Reply { text?: string; tools?: { name: string; input: unknown }[]; status?: number; error?: string; drop?: boolean; wait?: number }
+export interface Reply { text?: string; tools?: { name: string; input: unknown; namespace?: string }[]; status?: number; error?: string; drop?: boolean; wait?: number }
 export type Script = (body: any, n: number) => Reply | Promise<Reply>
 export interface Fake { url: string; reqs: any[]; script: Script; close(): void }
 

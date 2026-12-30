@@ -20,7 +20,7 @@ export function openai(script: Script): Promise<Fake> {
       e('response.created', { response: { id } })
       const out: any[] = []
       if (a.text) out.push({ type: 'message', role: 'assistant', id: 'm' + n, content: [{ type: 'output_text', text: a.text }] })
-      for (const t of a.tools ?? []) out.push(typeof t.input === 'string' ? { type: 'custom_tool_call', id: 'fc' + n, call_id: 'call_' + Math.random().toString(36).slice(2), name: t.name, input: t.input } : { type: 'function_call', id: 'fc' + n, call_id: 'call_' + Math.random().toString(36).slice(2), name: t.name, arguments: JSON.stringify(t.input) })
+      for (const t of a.tools ?? []) out.push(typeof t.input === 'string' ? { type: 'custom_tool_call', id: 'fc' + n, call_id: 'call_' + Math.random().toString(36).slice(2), name: t.name, input: t.input } : { type: 'function_call', id: 'fc' + n, call_id: 'call_' + Math.random().toString(36).slice(2), name: t.name, ...(t.namespace ? { namespace: t.namespace } : {}), arguments: JSON.stringify(t.input) })
       out.forEach((item, output_index) => { e('response.output_item.added', { output_index, item }); e('response.output_item.done', { output_index, item }) })
       const input_tokens = Math.ceil(b.length / 4)
       e('response.completed', { response: { id, usage: { input_tokens, input_tokens_details: { cached_tokens: 0 }, output_tokens: 20, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: input_tokens + 20 } } })

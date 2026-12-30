@@ -559,7 +559,7 @@ export class Manager {
     void run?.stop()
   }
 
-  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; await l.run?.stop(); l.run = undefined })); this.store.close() }
+  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; await l.run?.stop(); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
 }
 interface Live { pidOf?: Map<string, number> }
 
