@@ -32,6 +32,8 @@ export function describe(tool: string, i: Input, dir: string): { verb: string; t
     case 'WebSearch': return { verb: 'Searched the web for', text: str(i.query), cat: 'out' }
     case 'Agent': case 'Task': return { verb: 'Started subagent', text: str(i.description), cat: 'chat' }
     case 'Skill': return { verb: 'Loaded skill', text: str(i.skill), cat: 'chat' }
+    case 'AskUserQuestion': return { verb: 'Asked you', text: str(((i.questions as Input[] | undefined) ?? [])[0]?.question), cat: 'chat' }
+    case 'ExitPlanMode': return { verb: 'Showed you its plan', text: '', cat: 'chat' }
     case 'TodoWrite': return { verb: 'Updated its plan', text: '', cat: 'chat' }
   }
   const m = /^mcp__(.+?)__(.+)$/.exec(tool)

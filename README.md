@@ -39,10 +39,10 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Your account and your data
 
-- You sign in through Claude Code's or Codex's own page. Vain never reads the login they save.
+- You sign in through Claude Code's or Codex's own page. Vain never reads the login they save. It does read your tool server lists from their settings, and shows them with keys hidden.
 - API keys are encrypted with your system's credential store and given only to the agent that uses them. **An agent can run commands, and those commands can read its key.** This is also true when you use the agent without vain.
 - Nothing is sent to the makers of vain. There is no usage tracking, and vain opens no network port.
-- Sessions are stored on your computer in the folder below. They contain what agents read and wrote.
+- Sessions are stored on your computer in the folder below. They contain what agents read and wrote. Archiving a session deletes them.
 
 | System | Folder |
 | --- | --- |
@@ -52,10 +52,11 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Limits worth knowing
 
-- By default an agent asks before each command. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
+- By default an agent asks before each command, unless your own Claude Code or Codex rules allow it. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
 - Undo restores files the agent changed with its edit tools. It does not undo what its commands did, and it leaves a file alone if something else changed it since.
 - Claude Code does not let vain trim the output of a command that failed. For Codex, vain sets Codex's own output limit.
 - Files git ignores are not in the new copy. Vain offers to copy `.env` files and to run your install command.
+- A repository can bring settings that run programs. Vain shows them first and leaves them out until you allow them.
 
 ## Benchmark
 

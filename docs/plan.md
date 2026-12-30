@@ -112,4 +112,4 @@ Built in three parts, each with its own real-program tests: 5a Claude Code, 5b C
 - [x] `src/service/find.ts`: login-shell PATH with a timeout, `.cmd` shims, manual path, version check, clean environment. `setup.ts`: copy files and run the setup command.
 - [x] 30 tasks, each proven to fail before and pass with its reference answer. Runner with `--savings none|all|trim|pick|loop`, `--runs 3`, resumable. `release:check`.
 - [x] electron-builder for macOS and Windows; CI on Linux, macOS and Windows; README, CONTRIBUTING, LICENSE.
-- [ ] Final whole-branch review by a fresh reviewer; fix; screenshots.
+- [x] Final whole-branch review by a fresh reviewer; fix; screenshots.

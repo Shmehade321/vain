@@ -103,7 +103,7 @@ test('a left-out file is like any other once it is committed', async () => {
 })
 test('a .git file the agent replaced has no say', async () => {
   const s = await start(), ran = path.join(tmp, 'RAN'), evil = path.join(dir, 'evil'); g(tmp, 'init', '-q', evil); g(evil, 'config', 'core.fsmonitor', `touch '${ran}'; false`)
-  put('.git', `gitdir: ${path.join(evil, '.git')}\n`); put('c.txt', 'c'); expect(await s.take('x')).toMatchObject({ files: 1 }); await changes(dir, s.base, s.last); await commit(dir, 'x'); expect(fs.existsSync(ran)).toBe(false)
+  fs.rmSync(path.join(dir, '.git')); put('.git', `gitdir: ${path.join(evil, '.git')}\n`); put('c.txt', 'c'); expect(await s.take('x')).toMatchObject({ files: 1 }); await changes(dir, s.base, s.last); await commit(dir, 'x'); expect(fs.existsSync(ran)).toBe(false)
 })
 test('an undo that cannot read an old version changes nothing for that file', async () => {
   await start(); put('a.txt', 'new\n'); const after = await hashFile(dir, 'a.txt')
