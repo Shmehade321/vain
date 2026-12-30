@@ -15,7 +15,14 @@ export function world(name: string) {
   fs.writeFileSync(path.join(repo, 'cart.js'), 'export const total = (a, b) => a + b\n')
   fs.writeFileSync(path.join(repo, 'big.txt'), Array.from({ length: 3000 }, (_, i) => `row ${i}`).join('\n') + '\n')
   git('add', '-A'); git('commit', '-qm', 'start')
-  return { base, home, data, repo, git, clean: () => fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) }
+  return { base, home, data, repo, git, clean: () => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch (e) { throw new Error(`${(e as Error).message}\n${held(base)}`) } } }
+}
+/** What is left in a folder that cannot be deleted, and the programs that may hold it. */
+function held(base: string): string {
+  const left = fs.readdirSync(base, { recursive: true }).slice(0, 40).join('\n  ')
+  if (process.platform !== 'win32') return left
+  const list = execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -gt (Get-Date).AddMinutes(-3) } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToString('HH:mm:ss')) $($_.Name) $($_.CommandLine)\" }"], { encoding: 'utf8', timeout: 60_000 })
+  return `Left at ${new Date().toISOString()}:\n  ${left}\nStarted in the last minutes:\n${list}`
 }
 export type World = ReturnType<typeof world>
 /** The environment the agents see: nothing from the machine that runs the tests except the PATH. */
