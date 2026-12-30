@@ -100,7 +100,7 @@ describe('real Claude Code', () => {
     const id = await begin((b) => results(b) ? { text: 'resumed fine' } : { text: 'REMEMBERED', tools: [sh('sleep 60')] }, { approvals: 'ask' }); const stop = approve(id)
     const proc = await until(() => m.procs().find((p) => p.command.includes('sleep 60')), 'the process'); expect(proc).toMatchObject({ state: 'running', kind: 'command' }); expect(proc.memory).toBeGreaterThan(0)
     const pid = (m as any).live.get(id).pid as number
-    process.kill(pid, 'SIGKILL'); await until(() => main(id).stop, 'the stop'); expect(main(id).stop).toMatchObject({ cause: 'killed' }); expect(main(id).stop!.proof).toContainEqual({ a: 'Last command', b: 'sleep 60' })
+    process.kill(pid, 'SIGKILL'); await until(() => main(id).stop, 'the stop'); expect(main(id).stop).toMatchObject({ cause: process.platform === 'win32' ? 'exited' : 'killed' }); expect(main(id).stop!.proof).toContainEqual({ a: 'Last command', b: 'sleep 60' })
     await nap(1000); expect((await all()).filter((p) => /^\S*sleep(\.exe"?)? +60/.test(p.args))).toEqual([])
     api.script = (b) => ({ text: JSON.stringify(b).includes('REMEMBERED') ? 'I remember' : 'I forgot' }); await m.resolve(id, 'main', 'resume'); await finished(id); stop(); expect(main(id).items.at(-1)!.text).toBe('I remember')
   })

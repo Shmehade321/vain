@@ -25,15 +25,21 @@ const PSH = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProce
 export function parseMsys(text: string): { pid: number; ppid: number; pgid: number; win: number }[] {
   return text.split('\n').flatMap((l) => { const m = /^\s*[A-Z]?\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s/.exec(l); return m ? [{ pid: +m[1]!, ppid: +m[2]!, pgid: +m[3]!, win: +m[4]! }] : [] })
 }
+const MSYS = /^"?[^"]*\\usr\\bin\\[^\\"]+\.exe/i
 /** Git Bash starts its programs in two steps, so Windows no longer knows their parent. Git Bash itself still does. */
 export function adopt(list: P[], rows: ReturnType<typeof parseMsys>): P[] {
-  const byWin = new Map(rows.map((r) => [r.win, r])), byPid = new Map(rows.map((r) => [r.pid, r])), here = new Map(list.map((p) => [p.pid, p]))
-  return list.map((p) => {
-    const r = byWin.get(p.pid), up = here.get(p.ppid)
-    if (!r || (up && !(p.at && up.at && p.at < up.at))) return p
-    const to = [byPid.get(r.ppid), byPid.get(r.pgid)].find((x) => x && x.win !== p.pid && here.has(x.win))
-    return to ? { ...p, ppid: to.win } : p
-  })
+  const byPid = new Map(rows.map((r) => [r.pid, r])), here = new Map(list.map((p) => [p.pid, p]))
+  const parent = (p: P) => { const up = here.get(p.ppid); return up && !(p.at && up.at && p.at < up.at) ? up : undefined }
+  const to = new Map<number, number>()
+  for (const r of rows) {
+    // For a program that is not its own, Git Bash names the program and not the helper that waits for it.
+    let top = here.get(r.win)
+    for (let up = top && parent(top), n = 0; up && MSYS.test(up.args) && n < 20; up = parent(up), n++) top = up
+    if (!top || parent(top)) continue
+    const own = top.pid, by = [byPid.get(r.ppid), byPid.get(r.pgid)].find((x) => x && x.win !== r.win && x.win !== own && here.has(x.win))
+    if (by) to.set(own, by.win)
+  }
+  return list.map((p) => (to.has(p.pid) ? { ...p, ppid: to.get(p.pid)! } : p))
 }
 async function windows(): Promise<P[]> {
   const list = parseWindows((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PSH], { timeout: 15_000 })).out)

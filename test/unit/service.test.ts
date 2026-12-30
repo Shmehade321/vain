@@ -37,6 +37,9 @@ describe('processes', () => {
   it('finds the parent of a program Git Bash started', () => {
     const p = (pid: number, ppid: number) => ({ pid, ppid, at: pid, args: 'x', cpu: 0, memory: 0, start: '1' })
     const rows = parseMsys('      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n     1201       1    1201       1600  ?         197609 08:15:27 /usr/bin/bash\n     1210    1201    1201       7232  ?         197609 08:15:27 /usr/bin/sleep\nS    1211       1    1201       7300  ?         197609 08:15:27 /usr/bin/sleep\n')
+    // Loose, with a helper (2716) that waits for a program of Windows (8480).
+    const helper = { ...p(2716, 8224), args: '"C:\\Program Files\\Git\\bin\\..\\usr\\bin\\bash.exe" -c x' }
+    expect(tree(adopt([p(1600, 1500), helper, p(8480, 2716)], [{ pid: 1201, ppid: 1, pgid: 1201, win: 1600 }, { pid: 1212, ppid: 1, pgid: 1201, win: 8480 }]), 1600).map((x) => x.pid)).toEqual([1600, 2716, 8480])
     expect(rows).toHaveLength(3); expect(tree(adopt([p(1500, 1), p(1600, 1500), p(7232, 4148), p(7300, 9999), p(8000, 9998)], rows), 1500).map((x) => x.pid)).toEqual([1500, 1600, 7232, 7300])
   })
   it('names Windows programs without their folders', () => {
