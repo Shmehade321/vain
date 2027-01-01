@@ -126,8 +126,10 @@ describe.each([...AGENTS])('safety, %s', (kind) => {
   it.runIf(kind === 'claude')('stays paused when a finished subagent would wake the main agent', async () => {
     const isSub = (b: any) => about(b, 'SUBTASK') && !about(b, 'MAINTASK')
     const id = await begin((b) => isSub(b) ? { text: 'sub result', wait: 2500 } : results(b) === 0 ? { tools: [{ name: 'Agent', input: { description: 'Look', prompt: 'SUBTASK look', subagent_type: 'general-purpose', run_in_background: true } }] } : JSON.stringify(b.messages).includes('sub result') ? (results(b) > 1 ? { text: 'all done' } : { tools: [run(js("require('fs').writeFileSync('early','1')"))] }) : { text: 'waiting' })
-    await until(() => s(id).agents[1] && main(id).code === 'done', 'an idle main agent'); await nap(200); m.pause(id); const n = api.reqs.length
-    await until(() => main(id).code === 'paused', 'the main agent to be held'); await nap(1500); expect(api.reqs.length - n).toBeLessThanOrEqual(1); expect(main(id).items.at(-1)!.text).not.toBe('all done')
+    await until(() => s(id).agents[1] && main(id).code === 'done', 'an idle main agent'); await nap(200); m.pause(id)
+    // Only calls of the main agent count: a slow computer may still be sending the subagent's first one.
+    const calls = () => api.reqs.filter((b) => !isSub(b)).length, n = calls()
+    await until(() => main(id).code === 'paused', 'the main agent to be held'); await nap(1500); expect(calls() - n).toBeLessThanOrEqual(1); expect(main(id).items.at(-1)!.text).not.toBe('all done')
     expect(fs.existsSync(path.join(s(id).dir, 'early'))).toBe(false); const off = approve(id); m.unpause(id); await until(() => main(id).items.at(-1)!.text === 'all done', 'the rest'); off()
   })
 
