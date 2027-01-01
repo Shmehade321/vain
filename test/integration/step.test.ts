@@ -43,7 +43,7 @@ const script = (agent: string): Script => (b) => {
 
 describe.each(['claude', 'codex'] as const)('starting small with real %s', (agent) => {
   const model = agent === 'claude' ? 'claude-opus-5-6' : undefined
-  const SMALL = agent === 'claude' ? 'claude-opus-5-6 low' : 'gpt-6.2-sol high', FULL = agent === 'claude' ? 'claude-opus-5-6 medium' : 'gpt-6.3-astra high'
+  const SMALL = agent === 'claude' ? 'claude-sonnet-5-6 medium' : 'gpt-6.2-sol high', FULL = agent === 'claude' ? 'claude-opus-5-6 medium' : 'gpt-6.3-astra high'
 
   it('moves up in the same conversation when the check fails', async () => {
     await open(agent); const id = await begin(agent, script(agent), { model }); await finished(id)

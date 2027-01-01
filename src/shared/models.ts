@@ -53,8 +53,8 @@ export function rung(text = ''): Rung | undefined {
 }
 /** Where a session starts when the person named nothing. Undefined when vain knows nothing cheaper that is likely good enough. */
 export function smaller(agent: AgentKind, model: string): Rung | undefined {
-  // The same model with less thinking keeps its prompt cache when it moves up.
-  if (agent === 'claude') return { effort: 'low' }
+  // Half the price of Opus, and it passed the same 8 long runs. Low effort on the same model saved only 6%.
+  if (agent === 'claude') return /opus|fable/i.test(model) ? { model: 'claude-sonnet-5-6', effort: 'medium' } : { effort: 'low' }
   if (agent === 'codex' && /^gpt-6(\.\d)?-astra/.test(model)) return { model: 'gpt-6.2-sol' }
   return undefined
 }

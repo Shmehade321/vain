@@ -3,6 +3,7 @@
  *   pnpm bench --agent claude --model <name> --savings none,all --yes
  * Finished runs are kept in bench/results, so a stopped benchmark goes on where it was.
  */
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,6 +16,7 @@ import { add, rung, spent, usedBy } from '../src/shared/models.ts'
 import { pick } from '../src/shared/picker.ts'
 import { DEFAULTS, type Savings } from '../src/shared/settings.ts'
 import { sessionCode } from '../src/shared/state.ts'
+import { HARD } from './hard.ts'
 import { check, make, SKILLS } from './fixture.ts'
 import { code, compare, read, SAVINGS, summary, type Row } from './summary.ts'
 import { LONG, TASKS, type Task } from './tasks.ts'
@@ -25,7 +27,8 @@ const HELP = `Usage: pnpm bench --agent claude|codex --model NAME [options]
                    "step" starts small and moves up when npm test fails. Name another start like this: "step=sonnet low"
                    "nolook" and "nolook=sonnet low" do the same without the second look at the changes
   --runs N         how often each task is run. Default: 3
-  --tasks LIST     only these tasks. "long" means the four longer ones, which are not part of the thirty
+  --tasks LIST     only these tasks. "long" means the four longer ones and "hard" the four harder
+                   ones. Neither is part of the thirty
   --max N          stop after N cost-weighted tokens in this go. Default: 3000000
   --limit N        stop once N percent of a plan's 5-hour limit are used, by anything. Codex only
   --minutes N      give up on a task after N minutes. Default: 15
@@ -47,18 +50,19 @@ export const missed = (out: string) => out.split('\n').filter((l) => /^\s*(✖|n
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** Does what a person who always takes the first suggestion would do. */
-export async function attend(m: Manager, id: string, deadline: number): Promise<{ note?: string; holds: number }> {
-  let holds = 0
+export async function attend(m: Manager, id: string, deadline: number): Promise<{ note?: string; holds: number; /** The files when the session moved up. */ before?: string }> {
+  let holds = 0, before: string | undefined
   for (;;) {
     const s = m.store.sessions.get(id)!, code = sessionCode(s)
-    if (Date.now() > deadline) { await m.stopAgent(id, 'main'); return { holds, note: 'Ran out of time' } }
+    if (s.level?.up) before ??= s.snapshot.commit
+    if (Date.now() > deadline) { await m.stopAgent(id, 'main'); return { holds, before, note: 'Ran out of time' } }
     for (const a of s.asks) m.answer(id, a.id, a.kind === 'question' ? 'deny' : 'allow', a.kind === 'question' ? 'Nobody is here to answer. Decide yourself and go on.' : undefined)
     for (const a of s.agents) if (a.stop && a.code === 'held') {
-      if (++holds > 5) { await m.stopAgent(id, 'main'); return { holds, note: `Held six times. Last: ${a.stop.head}` } }
+      if (++holds > 5) { await m.stopAgent(id, 'main'); return { holds, before, note: `Held six times. Last: ${a.stop.head}` } }
       await m.resolve(id, a.id, 'redirect', a.stop.draft ?? 'Try a different approach.')
     }
-    if (code === 'failed') return { holds, note: s.agents.find((a) => a.stop)!.stop!.head }
-    if (code === 'ready' || code === 'stopped') return { holds }
+    if (code === 'failed') return { holds, before, note: s.agents.find((a) => a.stop)!.stop!.head }
+    if (code === 'ready' || code === 'stopped') return { holds, before }
     await wait(150)
   }
 }
@@ -77,16 +81,19 @@ export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeo
     const kit = (await m.catalog(repo, p.agent)).kit
     const ours = pick(p.task.prompt, kit.filter(isOurs).map((k) => ({ ...k, untrusted: undefined })), {}, {}, savingsFor(p.savings).pick)
     const { id } = await m.create({ repo, prompt: p.task.prompt, agent: p.agent, model: p.model, approvals: 'ask', setup: { copy: [], command: '' }, check: 'npm test', kit: [...ours, ...kit.filter((k) => !isOurs(k)).map((k) => ({ ...k, on: false, why: 'Benchmark' }))], remember: {} })
-    const { note, holds } = await attend(m, id, began + p.minutes * 60_000)
+    const { note, holds, before } = await attend(m, id, began + p.minutes * 60_000)
     const s = m.store.sessions.get(id)!, r = check(p.task, s.dir, path.join(work, 'hidden')), cause = s.agents[0]!.stop?.cause
-    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(spent(usedBy(s))), usage: Object.values(usedBy(s)).reduce((n, u) => add(n, u)), by: usedBy(s), why: r.pass ? undefined : missed(r.out), look: s.agents.find((a) => a.name === 'Second look')?.now, level: s.level && (s.level.up ? 'up' : 'small'), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined, plan: m.limits.find((l) => l.agent === p.agent)?.percent }
+    // Whether moving up was needed: the hidden tests on the files as the cheaper part left them.
+    let small: boolean | undefined
+    if (before) { const then = path.join(work, 'before'); fs.mkdirSync(then); execFileSync('git', ['--work-tree', then, 'checkout', before, '--', '.'], { cwd: repo, env: { ...process.env, GIT_INDEX_FILE: path.join(work, 'before-index') }, stdio: 'pipe' }); small = check(p.task, then, path.join(work, 'hidden before')).pass }
+    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(spent(usedBy(s))), usage: Object.values(usedBy(s)).reduce((n, u) => add(n, u)), by: usedBy(s), why: r.pass ? undefined : missed(r.out), small, look: s.agents.find((a) => a.name === 'Second look')?.now, level: s.level && (s.level.up ? 'up' : 'small'), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined, plan: m.limits.find((l) => l.agent === p.agent)?.percent }
   } finally { await m.close(); await wait(200); fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }
 
 async function main() {
   const { values: v } = parseArgs({ options: { agent: { type: 'string' }, model: { type: 'string' }, savings: { type: 'string', default: 'none,all' }, runs: { type: 'string', default: '3' }, tasks: { type: 'string' }, max: { type: 'string', default: '3000000' }, limit: { type: 'string' }, minutes: { type: 'string', default: '15' }, yes: { type: 'boolean' }, help: { type: 'boolean' } } })
   if (v.help || (v.agent !== 'claude' && v.agent !== 'codex')) { console.log(HELP); process.exit(v.help ? 0 : 1) }
-  const agent = v.agent, names = v.savings!.split(','), chosen = v.tasks?.split(',').flatMap((t) => (t === 'long' ? LONG.map((x) => x.id) : [t])), all = [...TASKS, ...LONG], dir = path.join(import.meta.dirname, 'results')
+  const agent = v.agent, names = v.savings!.split(','), chosen = v.tasks?.split(',').flatMap((t) => (t === 'long' ? LONG.map((x) => x.id) : t === 'hard' ? HARD.map((x) => x.id) : [t])), all = [...TASKS, ...LONG, ...HARD], dir = path.join(import.meta.dirname, 'results')
   names.forEach(savingsFor)
   const unknown = chosen?.filter((t) => !all.some((x) => x.id === t)); if (unknown?.length) throw new Error(`There is no task called ${unknown.join(', ')}.`)
   const now = code(), have = new Set(read(dir).filter((r) => r.agent === agent && r.model === v.model && r.code === now).map((r) => `${r.task} ${r.run} ${r.savings}`))
@@ -105,7 +112,7 @@ async function main() {
   for (const [i, p] of plans.entries()) {
     const { fault, plan, ...row } = await once(p, base, info)
     sum += row.tokens
-    console.log(`${i + 1}/${plans.length} ${p.task.id} #${p.run} ${p.savings}: ${row.pass ? 'pass' : 'FAIL'}, ${tokens(row.tokens)}${row.level === 'up' ? ', moved up' : ''}${row.look ? `, second look: ${row.look.toLowerCase()}` : ''}${plan === undefined ? '' : `, limit ${plan}% used`}${row.note ? `, ${row.note}` : ''}`)
+    console.log(`${i + 1}/${plans.length} ${p.task.id} #${p.run} ${p.savings}: ${row.pass ? 'pass' : 'FAIL'}, ${tokens(row.tokens)}${row.level === 'up' ? `, moved up from ${row.small ? 'a right' : 'a wrong'} answer` : ''}${row.look ? `, second look: ${row.look.toLowerCase()}` : ''}${plan === undefined ? '' : `, limit ${plan}% used`}${row.note ? `, ${row.note}` : ''}`)
     // A run the agent never had a fair chance at says nothing about vain, so it is not kept.
     if (fault) { console.log(`Stopped: ${fault}. Start the same command again to go on.`); process.exitCode = 1; break }
     fs.appendFileSync(file, JSON.stringify({ ...row, code: now }) + '\n')

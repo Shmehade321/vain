@@ -21,6 +21,7 @@ test('adds up a session by model, with the program\'s own count first', () => {
 test('reads and names where to start', () => {
   expect(rung('sonnet low')).toEqual({ model: 'sonnet', effort: 'low' }); expect(rung(' low ')).toEqual({ effort: 'low' }); expect(rung('gpt-6.2-sol')).toEqual({ model: 'gpt-6.2-sol' }); expect(rung('  ')).toBeUndefined()
   expect(rungName({ effort: 'low' })).toBe('the usual model at low effort'); expect(smaller('codex', 'gpt-6.3-astra')).toEqual({ model: 'gpt-6.2-sol' }); expect(smaller('codex', 'gpt-6.2-sol')).toBeUndefined(); expect(smaller('antigravity', 'x')).toBeUndefined()
+  expect(smaller('claude', 'claude-opus-5-6')).toEqual({ model: 'claude-sonnet-5-6', effort: 'medium' }); expect(smaller('claude', 'sonnet')).toEqual({ effort: 'low' }); expect(smaller('claude', '')).toEqual({ effort: 'low' })
 })
 test('sends only the end of a failed check, and knows when a check says nothing', () => {
   const t = failed('npm test', Array.from({ length: 5000 }, (_, i) => `line ${i}`).join('\n')); expect(t).toContain('line 4999'); expect(t).not.toContain('line 4900\n'); expect(t.length).toBeLessThan(4600)

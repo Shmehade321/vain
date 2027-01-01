@@ -12,11 +12,11 @@ const TASKS = 30, RUNS = 3
 /** Changes with the code that decides what a saving does, so an old result cannot approve new behaviour. */
 export function code(root = path.join(import.meta.dirname, '..')): string {
   const h = createHash('sha256')
-  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/shared/models.ts', 'src/service/step.ts', 'src/service/review.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/shared/models.ts', 'src/service/step.ts', 'src/service/review.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/hard.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
   return h.digest('hex').slice(0, 12)
 }
 
-export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; /** What the tokens were spent on, before weighting. */ usage?: { input: number; cacheWrite: number; cacheRead: number; output: number }; by?: Record<string, Counts>; /** What the hidden tests said when they failed. */ why?: string; /** How the second look ended. */ look?: string; /** Where a session that started small ended. */ level?: 'small' | 'up'; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
+export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; /** What the tokens were spent on, before weighting. */ usage?: { input: number; cacheWrite: number; cacheRead: number; output: number }; by?: Record<string, Counts>; /** What the hidden tests said when they failed. */ why?: string; /** Whether the files were already right when the session moved up. */ small?: boolean; /** How the second look ended. */ look?: string; /** Where a session that started small ended. */ level?: 'small' | 'up'; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
 export interface Line { passed: number; before: number; of: number; fewer: number; ok: boolean; agents: string[] }
 export function read(dir: string): Row[] {
   if (!fs.existsSync(dir)) return []
@@ -29,13 +29,13 @@ export function compare(rows: Row[]): string[] {
     const mine = rows.filter((r) => r.savings === name && none.has(at(r))), was = mine.map((r) => none.get(at(r))!)
     if (!mine.length) return []
     const sum = (l: Row[]) => l.reduce((n, r) => n + r.tokens, 0), passed = (l: Row[]) => l.filter((r) => r.pass).length, up = mine.filter((r) => r.level === 'up').length
-    return [`${name}: ${passed(mine)} of ${mine.length} passed, ${passed(was)} without. ${Math.round(sum(mine) / 1000)}k instead of ${Math.round(sum(was) / 1000)}k, ${((1 - sum(mine) / sum(was)) * 100).toFixed(1)}% less.${mine.some((r) => r.level) ? ` ${up} moved up.` : ''}`]
+    return [`${name}: ${passed(mine)} of ${mine.length} passed, ${passed(was)} without. ${Math.round(sum(mine) / 1000)}k instead of ${Math.round(sum(was) / 1000)}k, ${((1 - sum(mine) / sum(was)) * 100).toFixed(1)}% less.${mine.some((r) => r.level) ? ` ${up} moved up${up ? `, ${mine.filter((r) => r.level === 'up' && !r.small).length} of them from a wrong answer` : ''}.` : ''}`]
   })
 }
 /** Compares each saving with no savings for the same agent and model. A saving counts only when all runs are there. */
 export function summary(rows: Row[]): Record<string, Line> {
   const sets = new Map<string, Record<string, Map<string, Row>>>()
-  for (const r of rows) if (r.run <= RUNS && !r.task.startsWith('long-')) { const k = `${r.agent} ${r.model ?? ''}`; if (!sets.has(k)) sets.set(k, {}); (sets.get(k)![r.savings] ??= new Map()).set(`${r.task} ${r.run}`, r) }
+  for (const r of rows) if (r.run <= RUNS && !/^(long|hard)-/.test(r.task)) { const k = `${r.agent} ${r.model ?? ''}`; if (!sets.has(k)) sets.set(k, {}); (sets.get(k)![r.savings] ??= new Map()).set(`${r.task} ${r.run}`, r) }
   const full = (m?: Map<string, Row>): m is Map<string, Row> => m?.size === TASKS * RUNS, sum = (m: Map<string, Row>, f: (r: Row) => number) => [...m.values()].reduce((n, r) => n + f(r), 0)
   const out: Record<string, Line & { used: number; was: number }> = {}
   for (const [key, set] of sets) for (const name of [...SAVINGS, 'all']) {

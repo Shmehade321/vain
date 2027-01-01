@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 import { check, make, SKILLS, solve } from '../../bench/fixture.ts'
 import { compare, summary, type Row } from '../../bench/summary.ts'
+import { HARD } from '../../bench/hard.ts'
 import { LONG, TASKS } from '../../bench/tasks.ts'
 import { claudeCatalog } from '../../src/service/catalog.ts'
 import { pick } from '../../src/shared/picker.ts'
@@ -14,7 +15,7 @@ afterAll(() => fs.rmSync(base, { recursive: true, force: true }))
 
 test('there are thirty different tasks', () => expect(new Set(TASKS.map((t) => t.id)).size).toBe(30))
 describe('every task fails first and passes with its answer', () => {
-  test.each([...TASKS, ...LONG].map((t) => [t.id, t] as const))('%s', async (id, t) => {
+  test.each([...TASKS, ...LONG, ...HARD].map((t) => [t.id, t] as const))('%s', async (id, t) => {
     const dir = path.join(base, id); fs.mkdirSync(dir); make(t, dir)
     expect(check(t, dir, path.join(base, 'hidden'), 8000).pass).toBe(false)
     solve(t, dir)
@@ -26,7 +27,7 @@ test('no task names a tool it does not need', () => {
   const dir = path.join(base, 'kit'); fs.mkdirSync(dir); make(TASKS[0]!, dir)
   const { kit } = claudeCatalog(dir, { HOME: path.join(base, 'nobody') })
   expect(kit.length).toBe(SKILLS.length + 1)
-  for (const t of [...TASKS, ...LONG]) expect(pick(t.prompt, kit).filter((k) => k.on).map((k) => `${t.id}: ${k.name}, ${k.why}`)).toEqual([])
+  for (const t of [...TASKS, ...LONG, ...HARD]) expect(pick(t.prompt, kit).filter((k) => k.on).map((k) => `${t.id}: ${k.name}, ${k.why}`)).toEqual([])
 }, 60_000) // Writes and commits 120 skill files, which is slow on Windows.
 
 describe('results', () => {
@@ -37,7 +38,7 @@ describe('results', () => {
   })
   test('compares any number of runs with the same tasks without savings', () => {
     const row = (savings: string, task: string, tokens: number, more: Partial<Row> = {}): Row => ({ agent: 'codex', task, run: 1, savings, pass: true, tokens, ...more })
-    expect(compare([row('none', 'a', 1000), row('none', 'b', 3000), row('step', 'a', 400, { level: 'small' }), row('step', 'b', 1600, { level: 'up', pass: false }), row('step', 'c', 9000)])).toEqual(['step: 1 of 2 passed, 2 without. 2k instead of 4k, 50.0% less. 1 moved up.'])
+    expect(compare([row('none', 'a', 1000), row('none', 'b', 3000), row('step', 'a', 400, { level: 'small' }), row('step', 'b', 1600, { level: 'up', pass: false }), row('step', 'c', 9000)])).toEqual(['step: 1 of 2 passed, 2 without. 2k instead of 4k, 50.0% less. 1 moved up, 1 of them from a wrong answer.'])
   })
   test('runs of another version of a saving, or more than three, do not count', () => { const r = rows('trim', () => true, 700); expect(summary([...rows('none', () => true, 1000), ...r.map((x) => ({ ...x, run: x.run + 3 }))]).trim).toBeUndefined() })
   test('longer tasks do not count among the thirty', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 700), { ...rows('trim', () => false, 9)[0]!, task: LONG[0]!.id }]).trim).toMatchObject({ passed: 90, of: 90, fewer: 30 }))
