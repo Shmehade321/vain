@@ -1,5 +1,7 @@
 # Vain First Version Implementation Plan
 
+> This is the plan as it was before the build, kept for the record. Names in the code differ in places; `docs/design.md` is kept up to date.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** a working desktop app that runs, explains, pauses and resumes several Claude Code and Codex sessions with less wasted context.
@@ -49,20 +51,20 @@ Produces: `VainEvent` (union, each `{seq:number,t:number,type:string,...}`), `Se
 
 Event types: `created, agent, agentState, item, itemDone, usage, snapshot, ask, answered, stop, cleared, native, kit, handover, restarted, limits, committed, archived, title`.
 
-- [ ] Tests: a subagent stop puts the session in `needs` while other agents stay `work`; `cleared` returns it to `working`; an unanswered `ask` is `needs`; `itemDone` for an unknown item is ignored; the reducer never mutates its input.
-- [ ] Implement, run `pnpm vitest run test/unit/state.test.ts`, commit.
+- [x] Tests: a subagent stop puts the session in `needs` while other agents stay `work`; `cleared` returns it to `working`; an unanswered `ask` is `needs`; `itemDone` for an unknown item is ignored; the reducer never mutates its input.
+- [x] Implement, run `pnpm vitest run test/unit/state.test.ts`, commit.
 
 ### Task 2: Store
 
 `src/service/store.ts`: `class Store { constructor(dir); append(id, event): VainEvent; load(): Map<string, SessionState>; saveOutput(id,item,text): string; readOutput(id,item): string }`
 
-- [ ] Tests: state survives a reload; a torn last line is dropped and the next append starts a clean line; one corrupt session does not stop the others loading; files are mode 0600.
+- [x] Tests: state survives a reload; a torn last line is dropped and the next append starts a clean line; one corrupt session does not stop the others loading; files are mode 0600.
 
 ### Task 3: Git
 
 `src/service/git.ts`: `checkRepo(path): Promise<{root,head,branch,dirty:number}>` throwing `UserError`; `addWorktree(root,id,slug,dir)`; `class Snapshots { take(label): Promise<{n,commit,files}|null>; undoAgent(edits, laterOthers): Promise<{restored:string[],left:string[]}> }`; `diff(dir,base): Promise<FileDiff[]>`; `commit(dir,message)`; `removeWorktree(...)`.
 
-- [ ] Tests in temporary repos: not a repo; no commits; snapshot leaves index, HEAD and status unchanged; new, changed, deleted, renamed and binary files; names with spaces, quotes and non-ASCII; undo restores deleted and removes created files; undo leaves a file another agent changed later; archive refuses with uncommitted changes.
+- [x] Tests in temporary repos: not a repo; no commits; snapshot leaves index, HEAD and status unchanged; new, changed, deleted, renamed and binary files; names with spaces, quotes and non-ASCII; undo restores deleted and removes created files; undo leaves a file another agent changed later; archive refuses with uncommitted changes.
 
 ### Task 4: Trimmer
 
@@ -72,7 +74,7 @@ The same cases (`trimmer/cases.json`) run against the Blood program and `trimTex
 
 Rule: under the limit, unchanged. Otherwise keep the first 20 and last 40 lines, every line containing `error`, `fail`, `fatal`, `panic`, `exception`, `traceback`, `warning:` or `✗` (case-insensitive) with 2 lines each side, up to 120 such lines, and `[... N lines left out ...]` for each gap. One huge line keeps its first and last 1,000 characters.
 
-- [ ] Blood tests for each clause. TypeScript tests: missing binary, non-zero exit, 3-second timeout and empty output all return the original; result longer than the original returns the original; the saved path is named in the result.
+- [x] Blood tests for each clause. TypeScript tests: missing binary, non-zero exit, 3-second timeout and empty output all return the original; result longer than the original returns the original; the saved path is named in the result.
 
 ### Task 5: Agents, detector and manager
 
@@ -84,30 +86,30 @@ Built in three parts, each with its own real-program tests: 5a Claude Code, 5b C
 `causes.ts`: `explain(exit: {code,signal,stderr,lastError,freeMemory}): Stop`.
 `manager.ts`: `class Manager { create, send, pause, resume, resolve, answer, stopAgent, setKit, commit, archive, handover, output }`.
 
-- [ ] Unit tests: same failure with different timings, addresses and temp paths has one signature; different failures do not; a pass resets; per agent; OOM only with evidence.
-- [ ] Integration tests with the real `claude` and `codex` programs and stand-in model servers: a full turn with a subagent; three identical failures hold one subagent while another continues, then Continue, Redirect (the words reach that agent) and Undo; approval allow and deny; write outside the worktree held; output trimmed and saved; only chosen MCP servers and skills load; missing binary; HTTP 401, 429 and dropped connection give their causes; `SIGKILL` of the agent; service killed mid-turn: no orphan survives, nothing is written or called afterwards, and Resume works; Codex Pause all stops child threads too; the session is not Ready while a subagent runs; a hook abort counts as a lost hold and stops the agent; key values never appear on disk; an unknown request is declined.
+- [x] Unit tests: same failure with different timings, addresses and temp paths has one signature; different failures do not; a pass resets; per agent; OOM only with evidence.
+- [x] Integration tests with the real `claude` and `codex` programs and stand-in model servers: a full turn with a subagent; three identical failures hold one subagent while another continues, then Continue, Redirect (the words reach that agent) and Undo; approval allow and deny; write outside the worktree held; output trimmed and saved; only chosen MCP servers and skills load; missing binary; HTTP 401, 429 and dropped connection give their causes; `SIGKILL` of the agent; service killed mid-turn: no orphan survives, nothing is written or called afterwards, and Resume works; Codex Pause all stops child threads too; the session is not Ready while a subagent runs; a hook abort counts as a lost hold and stops the agent; key values never appear on disk; an unknown request is declined.
 
 ### Task 6: Processes, catalog and picker
 
 `procs.ts`: `listTree(pid): Promise<Proc[]>`, `stopTree(pid)`, `parsePs(text)`, `parseWindows(json)`. `catalog.ts`: `catalog(agent, repo): Promise<KitItem[]>`. `shared/picker.ts`: `pick(text, items, remembered): KitChoice[]`.
 
-- [ ] Tests: `flaky checkout test` picks Playwright; `add a column` picks Postgres; `contest` does not match `test`; remembered choices win; reason text names the matched word; parsers on recorded macOS, Linux and Windows output; a real child tree is listed and stopped.
+- [x] Tests: `flaky checkout test` picks Playwright; `add a column` picks Postgres; `contest` does not match `test`; remembered choices win; reason text names the matched word; parsers on recorded macOS, Linux and Windows output; a real child tree is listed and stopped.
 
 ### Task 7: Socket and service
 
 `server.ts`, `main.ts`, `paths.ts`.
 
-- [ ] Tests: wrong token is refused; two services cannot run at once; a client that disconnects does not stop a session; idle exit; malformed JSON closes only that client; a slow client cannot grow memory without bound.
+- [x] Tests: wrong token is refused; two services cannot run at once; a client that disconnects does not stop a session; idle exit; malformed JSON closes only that client; a slow client cannot grow memory without bound.
 
 ### Task 8: Window
 
 `src/app`, `src/ui`. Follows the approved mockup. Views: session, new session, settings, empty state.
 
-- [ ] End-to-end tests in Electron with real agents and stand-in models: create a session, watch subagents and processes, answer an approval, resolve a loop, reply, view a step's full output, review and commit changes, archive, change theme, kill the service and recover, keyboard-only pass, contrast in both themes, speed targets, no page errors.
+- [x] End-to-end tests in Electron with real agents and stand-in models: create a session, watch subagents and processes, answer an approval, resolve a loop, reply, view a step's full output, review and commit changes, archive, change theme, kill the service and recover, keyboard-only pass, contrast in both themes, speed targets, no page errors.
 
 ### Task 9: Benchmark, packaging, docs
 
-- [ ] `src/service/find.ts`: login-shell PATH with a timeout, `.cmd` shims, manual path, version check, clean environment. `setup.ts`: copy files and run the setup command.
-- [ ] 30 tasks, each proven to fail before and pass with its reference answer. Runner with `--savings none|all|trim|pick|loop`, `--runs 3`, resumable. `release:check`.
-- [ ] electron-builder for macOS and Windows; CI on Linux, macOS and Windows; README, CONTRIBUTING, LICENSE.
-- [ ] Final whole-branch review by a fresh reviewer; fix; screenshots.
+- [x] `src/service/find.ts`: login-shell PATH with a timeout, `.cmd` shims, manual path, version check, clean environment. `setup.ts`: copy files and run the setup command.
+- [x] 30 tasks, each proven to fail before and pass with its reference answer. Runner with `--savings none|all|trim|pick|loop`, `--runs 3`, resumable. `release:check`.
+- [x] electron-builder for macOS and Windows; CI on Linux, macOS and Windows; README, CONTRIBUTING, LICENSE.
+- [x] Final whole-branch review by a fresh reviewer; fix; screenshots.

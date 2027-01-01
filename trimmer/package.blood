@@ -1,0 +1,6 @@
+Package {
+    name: "vain_trim"
+    version: "0.1.0"
+    entry: "vain_trim.main"
+    ffi: Ffi {}
+}

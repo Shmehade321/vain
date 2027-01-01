@@ -1,0 +1,39 @@
+import type { Approvals, AgentKind, Setup } from './events.ts'
+
+export interface Savings { pick: boolean; trim: boolean; loop: boolean; handover: boolean }
+export interface RepoPrefs { setup?: Setup; kit?: Record<string, boolean>; agent?: AgentKind; approvals?: Approvals; model?: Partial<Record<AgentKind, string>>; /** Fingerprint of the repository's own hooks and settings the person allowed. */ trust?: Partial<Record<AgentKind, string>> }
+export interface Settings {
+  savings: Savings
+  loopCount: number
+  budget: number
+  quietSeconds: number
+  trimOver: number
+  handoverPercent: number
+  paths: Partial<Record<AgentKind, string>>
+  auth: Record<AgentKind, 'plan' | 'key'>
+  recents: string[]
+  repos: Record<string, RepoPrefs>
+}
+export const DEFAULTS: Settings = {
+  savings: { pick: true, trim: true, loop: true, handover: true },
+  loopCount: 3, budget: 200_000, quietSeconds: 120, trimOver: 8_000, handoverPercent: 60,
+  paths: {}, auth: { claude: 'plan', codex: 'plan' }, recents: [], repos: {},
+}
+
+const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
+
+/** Accepts anything read from disk or a client and returns usable settings. */
+export function clean(x: unknown): Settings {
+  const r = (x && typeof x === 'object' ? x : {}) as Partial<Settings>
+  const sv = (r.savings ?? {}) as Partial<Savings>
+  const flag = (k: keyof Savings) => (typeof sv[k] === 'boolean' ? sv[k]! : DEFAULTS.savings[k])
+  return {
+    savings: { pick: flag('pick'), trim: flag('trim'), loop: flag('loop'), handover: flag('handover') },
+    loopCount: num(r.loopCount, 3, 2, 20), budget: num(r.budget, 200_000, 20_000, 10_000_000), quietSeconds: num(r.quietSeconds, 120, 10, 3600),
+    trimOver: num(r.trimOver, 8_000, 2_000, 200_000), handoverPercent: num(r.handoverPercent, 60, 20, 95),
+    paths: r.paths && typeof r.paths === 'object' ? r.paths : {},
+    auth: { claude: r.auth?.claude === 'key' ? 'key' : 'plan', codex: r.auth?.codex === 'key' ? 'key' : 'plan' },
+    recents: Array.isArray(r.recents) ? r.recents.filter((p) => typeof p === 'string').slice(0, 12) : [],
+    repos: r.repos && typeof r.repos === 'object' ? r.repos : {},
+  }
+}

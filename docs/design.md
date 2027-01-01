@@ -31,7 +31,7 @@ Electron window (Preact) <-IPC-> Electron main <-local socket-> background servi
 - **Socket.** A Unix socket or Windows named pipe with newline-delimited JSON. No network port. The address has a random part and lives with a secret in a file only the user can read; both sides prove they know the secret without sending it. Versions are exchanged first: a newer window offers to restart an older service and says how many agents that stops.
 - **Event log.** Every session is an append-only `events.jsonl`. State is `reduce(events)`, using the same code in the service and the window. A torn last line is dropped on load.
 - **Worktrees.** Each session works in its own git worktree on a `vain/...` branch, started from the current commit. Uncommitted changes in the main folder are not included, and the new-session view says so. A new worktree also lacks ignored files, so vain has a **setup step**, remembered per repo: files to copy (`.env*`, `.claude/settings.local.json`) and a command (suggested from the lockfile, such as `pnpm install`). A failing setup is its own stop cause.
-- **Snapshots.** After each step that changes files, vain writes a git commit object under `refs/vain/<session>/<n>`, using a temporary index so the person's index and branch are untouched. Files ignored by git, untracked files over 5 MB, and untracked files that look like secrets are not covered, and vain says so. Archive deletes the refs.
+- **Snapshots.** After each step that changes files, vain writes a git commit object under `refs/vain/<session>/<n>`, using a temporary index so the person's index and branch are untouched. Files ignored by git, untracked files over 5 MB, and untracked files that look like secrets are not covered, and vain lists them. They go into a commit only when the person ticks them. While vain works in a session's folder, Git takes its settings from the original repository, never from the `.git` file within the agent's reach. Archive deletes the refs.
 
 ## Agents
 
@@ -43,7 +43,7 @@ Electron window (Preact) <-IPC-> Electron main <-local socket-> background servi
 
 **Finding the programs.** Apps opened from the Dock or Start menu get a short PATH, so vain asks the login shell for the real one, resolves Windows `.cmd` shims, and lets the person set a path. Agents get a clean environment without `ELECTRON_*`. Settings shows the program, version and sign-in, and warns when an `ANTHROPIC_API_KEY` already set on the computer would be billed instead of a plan.
 
-**Approvals.** Edits inside the worktree are allowed. For commands the person chooses *Ask first* (default) or *Run in the agent's sandbox*. The person's own Claude Code and Codex rules still apply. A card shows the entire command and offers Allow once, Allow for this session, or Deny. Questions and plans from the agent get their own cards. A request vain does not understand is declined and shown, never left hanging.
+**Approvals.** Edits inside the worktree are allowed, except to files that programs obey, such as `.git`, `.claude`, `.codex`, `.vscode` and `.mcp.json`. For commands the person chooses *Ask first* (default) or *Run in the agent's sandbox*. Claude Code has no sandbox on Windows, so only *Ask first* is offered there; if a sandbox cannot start, the session stops with that reason and offers *Ask first*. The person's own Claude Code and Codex rules still apply; those of a repository do not skip a question. A card shows the entire command and offers Allow once, Allow for this session, or Deny. Questions and plans from the agent get their own cards. A request vain does not understand is declined and shown, never left hanging.
 
 | Need | Claude Code | Codex |
 | --- | --- | --- |
@@ -64,14 +64,14 @@ A session is *Ready to review* only when the main agent has finished **and** no 
 
 | Saving | What vain does | Safeguard |
 | --- | --- | --- |
-| Choose context at the start | Matches the task's words to skill and server names and descriptions, plus what the person chose last time in that repo. No model call. | The list is shown first; anything can be switched on, also later |
+| Choose context at the start | Matches the task's words to skill and server names and descriptions, plus what the person chose last time in that repo. No model call. | The list is shown first; anything can be switched on, also later, from the next message. A tool server that a repository brings stays off until the person turns it on, never replaces one of their own, and is off again when its definition changes |
 | Trim output | Over 8,000 characters, keeps the first and last lines and every error with the lines around it. Commands that print files or diffs (`cat`, `sed -n`, `git diff`, `git show`, ...) are never trimmed | The full output is saved where the agent may read it without asking; any trimmer fault passes the original through |
 | Stop wrong turns | Holds an agent when a command fails 3 times with the same error, before a file tool writes outside its worktree, or when it uses the token limit with no progress | Continue, Redirect or Undo |
 | Keep sessions short | Offers a fresh conversation with a short handover when context passes 60% of the model's window | The person edits and approves the handover |
 
 Shell commands are not contained by the outside-folder check; only the agent's sandbox does that. *Progress* is a file changing to content not seen before in the session, reading a file for the first time, or a command passing that last failed. *Cost-weighted tokens* are new input ×1, cache writes ×1.25, cache reads ×0.1, output ×5.
 
-**Release rule.** `bench/` holds 30 small coding tasks with hidden tests. Each can be run with no savings, all savings, or one saving at a time, three times each. Thirty tasks reveal large quality drops, not small ones. `pnpm release:check` refuses a public release while any saving that is on by default lacks a stored result showing at least as many passes. Preview builds are exempt and say "Not benchmarked yet" beside each saving.
+**Release rule.** `bench/` holds 30 small coding tasks with hidden tests. Each can be run with no savings, all savings, or one saving at a time, three times each. Thirty tasks reveal large quality drops, not small ones. `pnpm release:check` refuses a public release while any saving that is on by default, alone or all together, lacks a stored result showing at least as many passes. The suggestion to start a new conversation changes nothing by itself and is not measured. Preview builds are exempt and say "Not benchmarked yet" beside each saving.
 
 ## Explaining failures
 
@@ -79,13 +79,19 @@ Every stop has a named cause, a sentence, evidence, and at least one action: exi
 
 Out of memory is claimed only with evidence (a heap error, or a kill while free memory was low). Otherwise it says the system killed it.
 
-**Undo** works on a held or finished agent and restores the files its *file tools* edited. Agents share a worktree, so vain compares hashes from before and after each edit. A file is left alone, and named, if anything else changed it after that agent's first edit. Changes made by shell commands are not attributed and not undone. A snapshot is taken first, so an undo can itself be undone.
+**Repository settings.** A repository can bring settings that run programs or let commands through: Claude Code hooks, environment, plugins, skills with their own permissions, and anything in `.codex`. Vain lists them before the session starts and leaves them out until the person allows them. The answer covers exactly what was listed, so a change asks again. Without them, Claude Code still gets the written instructions in `CLAUDE.md`.
+
+**Pause and Stop.** *Pause all* also holds agents that would wake later, until *Continue*. *Stop* also covers the setup command and a start that is under way. It ends everything the agent started, also programs that cut themselves loose, which it knows by a mark in the environment they inherit. On Windows, Git Bash hides the parent of what it starts, so vain asks Git Bash. If the system cannot list its programs, vain ends the agent itself and says that something may still run.
+
+**Undo** works on a held or finished agent and restores the files its *file tools* edited. Agents share a worktree, so vain compares hashes from before and after each edit. A file is left alone, and named, if anything else changed it after that agent's first edit. Changes made by shell commands are not attributed and not undone. A commit ends what Undo covers. A snapshot is taken first and stays in Git until the session is archived.
+
+**Refused sign-in.** Claude Code retries a refused key ten times over several minutes. Vain stops it at the third refusal, and at once for a usage limit.
 
 **After a service crash**, the new service first ends any agent processes the old one left behind (checking start times, so a reused process id is safe), because an orphan would otherwise lose its holds and keep editing. Sessions then show *Vain restarted*, with the subagents that were cut off, and Resume continues the main agent's own conversation. Messages are logged before they are sent, and one that never reached the agent is shown as unsent rather than sent twice.
 
 ## Finishing a session
 
-Changes shows the diff against the starting commit. *Commit* commits the worktree to its branch, is unavailable while agents work, never waits on a hidden prompt, and then shows the branch name and the merge command to copy. *Archive* removes the worktree and keeps the branch; it refuses while there are uncommitted changes unless the person confirms. Vain never pushes or merges.
+Changes shows the diff against the starting commit. *Commit* commits the worktree to its branch, is unavailable while agents work, never waits on a hidden prompt, and then shows the branch name and the merge command to copy. *Archive* removes the worktree and the session's history and keeps the branch. It first names what would be lost (work in progress, uncommitted changes, commits on no branch, files Git ignores) and goes on only when the person confirms. Vain never pushes or merges.
 
 ## Speed targets
 
@@ -93,12 +99,12 @@ Window usable within 1.5 s, switching sessions under 100 ms, typing unaffected b
 
 ## Platforms
 
-macOS and Windows, with Linux used for development and tests. The trimmer is written in Blood for Apple Silicon Macs and Linux x64. Windows and Intel Macs use a TypeScript version held to the same test cases, since Blood does not support them well yet. Installers are unsigned until the project has signing certificates.
+macOS and Windows, with Linux used for development and tests. The trimmer is written in Blood for Apple Silicon Macs and Linux x64. Windows and Intel Macs use a TypeScript version held to the same test cases, since Blood does not support them well yet. Installers are unsigned until the project has signing certificates. The automatic checks build them and run a session inside the packaged app on all three systems.
 
 ## Changed from the mockup
 
 - Failed command output shows no trimming for Claude Code, because it cannot be replaced.
-- *Healthy* and *nobody is reading it* are gone: vain knows only that a process is running, its load, and how long it has been idle.
+- *Healthy* and *nobody is reading it* are gone: vain knows only that a process is running, and its load.
 - *Resume with 2 test workers* becomes Resume plus a suggested message.
 - Token heights for single steps are estimates and say so. Plan usage appears only when the agent reports it. No daily cost for Codex keys.
 
