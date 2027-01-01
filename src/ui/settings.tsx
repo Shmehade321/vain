@@ -22,7 +22,7 @@ export function Settings() {
     <h2 class="big">Settings</h2>
     {app.agents.map((a) => <Agent key={a.kind} a={a} s={s} put={put} />)}
     <div class="acts"><Button kind="line" onClick={() => void attempt(async () => { await call('agents.refresh', {}); toast('Looked again.') })}>Look for the programs again</Button></div>
-    <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'In our first 16 longer test sessions these saved very little, so vain promises no number and leaves the experimental ones off.'} Changes apply when an agent starts next.</p>
+    <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'Starting small is not measured yet. Choosing tools and trimming saved very little in our first 16 longer test sessions. So vain promises no number and leaves the experimental ones off.'} Changes apply when an agent starts next.</p>
       {SAVING.map(([k, n, note]) => <Switch key={k} on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />)}
       {s.savings.step && (['claude', 'codex'] as const).map((k) => <label class="field" key={k}><span>Start {AGENT[k]} on</span><input type="text" value={s.starts[k] ?? ''} placeholder={k === 'claude' ? 'Your model at low effort' : 'gpt-6.2-sol, when your model is GPT Astra'} onChange={(e) => put({ starts: { ...s.starts, [k]: e.currentTarget.value } })} /><span class="hint">A model, an effort, or both, such as {k === 'claude' ? 'sonnet low' : 'gpt-6.2-sol high'}.</span></label>)}</section>
     <section><h3>Limits</h3>
