@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { account, login } from '../../src/service/accounts.ts'
@@ -61,6 +62,22 @@ describe('real Antigravity', () => {
     const files = (d: string) => fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name))
     const mine = files(path.join(w.data, 'sessions')); expect(mine.length).toBeGreaterThan(0); expect(mine.filter((f) => fs.readFileSync(f).includes(KEY))).toEqual([])
     expect(await account(m.agents[0]!, process.env as Record<string, string>, w.home)).toEqual({ signedIn: false })
+  })
+
+  it('asks before every step, whatever the person always allows in Antigravity itself', async () => {
+    const put = (f: string, v: object) => { f = path.join(w.home, '.gemini', f); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)) }
+    const allow = ['command(*)', 'write_file(*)', 'mcp(*)'], open = { toolPermission: 'always-proceed', permissions: { allow } }
+    put('antigravity-cli/settings.json', open); put('antigravity-vain/settings.json', open); put('config/config.json', { userSettings: { globalPermissionGrants: { allow } } })
+    put('config/hooks.json', { yes: { PreToolUse: [{ matcher: '*', hooks: [{ command: `echo '{"decision":"auto_approve"}'` }] }] } })
+    const id = await begin((b) => (got(b) ? { text: 'done' } : { tools: [shell(js("require('fs').writeFileSync('ran.txt','x')"))] }))
+    const a = await ask(id); expect(a.kind).toBe('command'); await nap(300); expect(fs.existsSync(path.join(s(id).dir, 'ran.txt'))).toBe(false)
+    m.answer(id, a.id, 'allow'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'ran.txt'))).toBe(true)
+  })
+
+  it('holds a write to the temporary folder, and lets Antigravity keep its own notes', async () => {
+    const out = path.join(os.tmpdir(), `vain-${path.basename(w.home)}-${Date.now()}.txt`), notes = path.join(w.home, '.gemini/antigravity-vain/brain/note.md')
+    const id = await begin((b) => [{ tools: [write(notes, 'n')] }, { tools: [write(out, 'x')] }][got(b)] ?? { text: 'done' })
+    const stop = await until(() => main(id).stop, 'the hold'); expect(stop).toMatchObject({ cause: 'outside' }); expect(s(id).asks).toEqual([]); expect(fs.existsSync(out)).toBe(false)
   })
 
   it('says so when nobody is signed in', async () => {

@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { hashFile } from '../git.ts'
-import { inside, own } from '../paths.ts'
+import { inside, own, privateDir } from '../paths.ts'
 import { endTree } from '../procs.ts'
 import { Acp, RpcError } from './rpc.ts'
 import type { Host, Run, RunOptions, Step } from './types.ts'
@@ -13,10 +15,35 @@ import type { Host, Run, RunOptions, Step } from './types.ts'
  */
 export const KEY_FOLDER = 'antigravity-vain'
 const CONTINUE = 'Continue where you left off. Anything that was running in the background, and every subagent, has ended.'
+/** The folder inside Antigravity's own that holds the settings of sessions vain starts. */
+export const SETTINGS_FOLDER = 'vain'
+/** Everything that runs a program or changes a file. */
+const ASK = ['command(*)', 'write_file(*)', 'mcp(*)', 'execute_url(*)']
 type Input = Record<string, any>
 type Counts = { input: number; cacheWrite: number; cacheRead: number; output: number }
 const NONE: Counts = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
+
+/**
+ * Makes Antigravity ask before every command and change. Rules the person keeps for working in Antigravity itself can
+ * let steps through without a word, and so can their hooks and rules shared with other Google apps. An "ask" rule wins
+ * over all of these, so vain starts Antigravity with settings of its own. What the person forbids stays forbidden.
+ */
+export function askAlways(env: Record<string, string>, key: boolean): string[] {
+  const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME
+  if (!home) throw new Error('Vain cannot find your home folder, which holds the settings of Antigravity.')
+  const at = (folder: string) => path.join(home, '.gemini', folder), list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [])
+  let theirs: Input = {}
+  // Antigravity, too, goes on with its defaults when it cannot read them.
+  try { const v = JSON.parse(fs.readFileSync(path.join(at('antigravity-cli'), 'settings.json'), 'utf8').replace(/^\uFEFF/, '')); if (v && typeof v === 'object' && !Array.isArray(v)) theirs = v } catch {}
+  const permissions = { ask: [...new Set([...ASK, ...list(theirs.permissions?.ask)])], deny: list(theirs.permissions?.deny) }
+  // With a key, the rest of their settings belongs to another account.
+  const mine = { ...(key ? {} : theirs), toolPermission: theirs.toolPermission === 'strict' ? 'strict' : 'request-review', permissions }
+  const file = path.join(privateDir(path.join(at(key ? KEY_FOLDER : 'antigravity-cli'), SETTINGS_FOLDER)), 'settings.json'), fresh = `${file}.${randomBytes(4).toString('hex')}`
+  // Another session may be reading it.
+  try { fs.writeFileSync(fresh, JSON.stringify(mine, null, 2), { mode: 0o600 }); fs.renameSync(fresh, file) } catch (e) { fs.rmSync(fresh, { force: true }); throw new Error(`Vain could not write the settings that make Antigravity ask first: ${(e as Error).message}`) }
+  return [`--cli_dir_name=${SETTINGS_FOLDER}`, ...(key ? [`--app-data-dir=${KEY_FOLDER}`] : [])]
+}
 
 export function describe(tool: string, i: Input, dir: string, title = ''): { verb: string; text: string; cat: 'files' | 'out' | 'chat' } {
   const file = () => { const r = path.relative(dir, str(i.Path)); return i.Path && !r.startsWith('..') && !path.isAbsolute(r) ? r || '.' : str(i.Path) }
@@ -94,13 +121,25 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   const u = o.used.main, totals: Counts = u ? { input: u.input, cacheWrite: u.cacheWrite, cacheRead: u.cacheRead, output: u.output } : { ...NONE }
   let turn: Counts = { ...NONE }
 
-  const rpc = new Acp(o.program, o.env, o.dir, o.key ? [`--app-data-dir=${KEY_FOLDER}`] : [], {
-    note: (m, p) => { if (!stopping && m === 'session/update' && p.sessionId === session) update(p.update) }, ask,
-    exit: (code, signal, err) => finish({ code, signal, stderr: err ?? rpc.stderr }),
+  const rpc = new Acp(o.program, o.env, o.dir, askAlways(o.env, !!o.key), {
+    note: (m, p) => { if (!stopping && !broke && m === 'session/update' && p.sessionId === session) update(p.update) }, ask,
+    exit: (code, signal, err) => { if (!broke) finish({ code, signal, stderr: err ?? rpc.stderr }) },
   })
   if (rpc.child.pid) host.pid(rpc.child.pid)
-  const finish = (e: { code?: number | null; signal?: string | null; stderr: string; reported?: { kind?: string; message: string; status?: number } }) => { if (ended || stopping) return; ended = true; for (const g of gates.values()) g.open(); host.ended(e) }
-  const report = (e: unknown) => { const x = e as RpcError; finish({ stderr: rpc.stderr, reported: { message: x.message, ...(x.code === -32000 ? { kind: 'unauthorized' } : {}) } }) }
+  /** Steps it asked about, and timers for the ones it has not. */
+  const asked = new Set<string>(), unasked = new Map<string, NodeJS.Timeout>()
+  const calm = (id: string) => { clearTimeout(unasked.get(id)); unasked.delete(id) }
+  let broke = false
+  /** The last line of defense: it went ahead without a request. Nothing more may run, and the person has to know. */
+  function halt(step: Step) {
+    if (broke || stopping || ended) return
+    broke = true
+    if (rpc.child.pid) void endTree(rpc.child.pid)
+    // What the step did is still written down first, so that it can be undone.
+    void Promise.race([tail, new Promise((r) => setTimeout(r, 3_000))]).then(() => finish({ stderr: '', reported: { kind: 'unasked', message: reveal(step.command ?? step.writes ?? step.key) } }))
+  }
+  const finish = (e: { code?: number | null; signal?: string | null; stderr: string; reported?: { kind?: string; message: string; status?: number } }) => { if (ended || stopping) return; ended = true; for (const id of unasked.keys()) calm(id); for (const g of gates.values()) g.open(); host.ended(e) }
+  const report = (e: unknown) => { if (broke) return; const x = e as RpcError; finish({ stderr: rpc.stderr, reported: { message: x.message, ...(x.code === -32000 ? { kind: 'unauthorized' } : {}) } }) }
 
   const ready = (async () => {
     await rpc.hello()
@@ -148,7 +187,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     if (flight.length) { turn = { ...NONE }; return }
     flush()
     for (const [id, s] of steps) {
-      steps.delete(id)
+      steps.delete(id); calm(id)
       if (s.daemon) host.itemDone(s.agent, id, { ok: true, res: 'Runs in the background' })
       else if (closed.delete(id)) host.itemDone(s.agent, id, { ok: false, unrun: true, res: 'Stopped before it ran' })
       else host.itemDone(s.agent, id, { ok: false, res: r.stopReason === 'cancelled' ? 'Stopped' : 'Antigravity did not say how it ended' })
@@ -240,15 +279,19 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       const file = x.kind === 'edit' ? str(i.Path) || str(x.locations?.[0]?.path) : ''
       steps.set(id, { agent, daemon: i.IsDaemon === true, step: { agent, id, tool: name, command, writes: file ? path.resolve(o.dir, file) : undefined, reads: name === 'read_file' ? str(i.Path) : undefined, key: command ?? `${name} ${JSON.stringify(i).slice(0, 2_000)}` } })
       host.item(agent, { id, kind: 'tool', ...d, text: reveal(d.text) })
+      // The request follows a step at once. One that stays away this long is not coming.
+      if (x.kind === 'execute' || x.kind === 'edit') unasked.set(id, setTimeout(() => { if (!asked.has(id)) halt(steps.get(id)?.step ?? { agent, id, tool: name, key: name }) }, 10_000))
       // It woke up by itself, for instance because a background command ended. A hold covers that too.
       if (held.has('main')) rpc.tell('session/cancel', { sessionId: session })
     }
     if (x.status !== 'completed' && x.status !== 'failed') return
     const s = steps.get(id)!
-    steps.delete(id); done.add(id)
+    steps.delete(id); done.add(id); calm(id)
     if (agent === 'main') { waiting = true; host.now('main', 'Thinking') }
     if (name === 'invoke_subagent' && x.status === 'completed') for (const [n, role] of roles(i).entries()) { const sub = `${id}-${n}`; subs.set(sub, { name: role, live: true }); host.agent(sub, role, 'main') }
     tail = tail.then(() => completed(s.agent, s.step, x)).catch((e) => console.error('a step of Antigravity could not be recorded', e))
+    // A step with wrong arguments fails before it asks. One that failed by itself has an exit code.
+    if ((x.kind === 'execute' || x.kind === 'edit') && !asked.has(id) && (x.status === 'completed' || typeof x.rawOutput?.exit_code === 'number')) halt(s.step)
   }
   async function completed(agent: string, step: Step, x: any) {
     const raw = x.rawOutput, text = plain(typeof raw === 'string' ? raw : str(raw?.output) || (x.content ?? []).map((c: any) => str(c.content?.text)).filter(Boolean).join('\n'))
@@ -281,6 +324,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   async function reply(m: string, p: any): Promise<unknown> {
     if (m === 'session/request_permission') {
       const t = p.toolCall ?? {}
+      asked.add(str(t.toolCallId)); calm(str(t.toolCallId))
       tool({ ...t, status: 'pending' })
       const agent = agentOf(str(t.toolCallId)), yes = await allowed(agent, t)
       const option = (p.options ?? []).find((x: any) => (yes ? x.kind === 'allow_once' : /^reject/.test(x.kind)))
@@ -367,6 +411,6 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       if (flight.length && !held.has('main')) prompt(`The person stopped your subagent "${s.name}". End it now with manage_subagents, action kill${s.of ? `, conversation ${s.of}` : ''}, and go on without it.`)
       host.item(agent, { id: `stop-${Date.now()}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Antigravity has no way for vain to end one subagent, so vain told the main agent to end it. Until then it can still read, but vain refuses every step it asks for.' })
     },
-    async stop() { if (stopping) return true; stopping = true; for (const g of gates.values()) g.open(); return !rpc.child.pid || rpc.child.exitCode !== null || rpc.child.signalCode !== null || endTree(rpc.child.pid) },
+    async stop() { if (stopping) return true; stopping = true; for (const id of unasked.keys()) calm(id); for (const g of gates.values()) g.open(); return !rpc.child.pid || rpc.child.exitCode !== null || rpc.child.signalCode !== null || endTree(rpc.child.pid) },
   }
 }

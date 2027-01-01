@@ -344,7 +344,9 @@ export class Manager {
 
   private async before(id: string, step: Step): Promise<{ deny?: string; allow?: boolean }> {
     const s = this.state(id)
-    if (!step.writes || inside(s.dir, step.writes) || this.agentOwnFolder(await loginEnv(), step.writes)) return {}
+    if (!step.writes || inside(s.dir, step.writes)) return {}
+    // Claude Code lets these through by itself. Antigravity asks about them, because vain makes it ask about everything.
+    if (this.agentOwnFolder(await loginEnv(), step.writes)) return { allow: s.agent === 'antigravity' }
     this.holdFor(id, step.agent, {
       cause: 'outside', head: 'Wants to change a file outside its folder', text: 'The file is not part of this session, so vain held the step before it happened. Nothing was changed.',
       proof: [{ a: 'File', b: step.writes }, { a: 'Session folder', b: s.dir }], actions: ['redirect', 'continue'],
@@ -354,7 +356,7 @@ export class Manager {
   }
   /** Claude Code and Antigravity keep their own plans, notes and scratch files outside the project. */
   private agentOwnFolder(env: Record<string, string>, file: string) {
-    if (env.HOME ?? env.USERPROFILE) { const r = path.relative(path.join((env.HOME ?? env.USERPROFILE)!, '.gemini'), file).split(path.sep); if (/^antigravity/.test(r[0]!) && r[1] === 'brain') return true }
+    if (env.HOME ?? env.USERPROFILE) { const gemini = path.join((env.HOME ?? env.USERPROFILE)!, '.gemini'), r = path.relative(gemini, file).split(path.sep); if (/^antigravity/.test(r[0]!) && r[1] === 'brain') return inside(path.join(gemini, r[0]!, 'brain'), file) }
     return ['plans', 'projects'].some((d) => inside(path.join(claudeHome(env), d), file)) || /^(\/private)?\/tmp\/claude-[^/]*\//.test(file)
   }
 

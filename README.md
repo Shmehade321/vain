@@ -58,7 +58,7 @@ macOS and Windows are the targets. Linux is used for development.
 - Undo restores files the agent changed with its edit tools. It does not undo what its commands did or what you have committed, and it leaves a file alone if something else changed it since.
 - Claude Code does not let vain trim the output of a command that failed. For Codex, vain sets Codex's own output limit.
 - Antigravity gives other apps less control. It always loads the skills and tool servers you gave it, its long output is not trimmed by vain, and its sandbox cannot be used. Refusing a step ends its turn. A subagent can be held only at its next step that needs a yes, and Stop on one subagent refuses its steps and asks the main agent to end it. The tokens its subagents use are not reported.
-- Antigravity may write to the system's temporary folder without asking.
+- Vain makes Antigravity ask before every command, tool server call and change, even those you always allow when you use it by itself. For this it keeps a copy of your Antigravity settings, without the rules that allow things, in `~/.gemini/antigravity-cli/vain`. If Antigravity ever goes ahead without asking, vain ends it and shows you the step.
 - Files git ignores are not in the new copy. Vain offers to copy `.env` files and to run your install command.
 - A repository can bring settings that run programs. Vain shows them first and leaves them out until you allow them. Antigravity cannot leave them out, so it starts only after you allow them.
 

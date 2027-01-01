@@ -12,7 +12,7 @@ export type AgentCode = 'work' | 'held' | 'paused' | 'done' | 'stopped' | 'faile
 
 export type Cause =
   | 'exited' | 'memory' | 'killed' | 'signedout' | 'limit' | 'network' | 'start' | 'setup'
-  | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unknown'
+  | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unasked' | 'unknown'
 
 export type StopAction = 'continue' | 'redirect' | 'undo' | 'resume' | 'signin' | 'settings' | 'ask-first' | 'retry-setup' | 'skip-setup'
 
