@@ -31,7 +31,9 @@ export function pick(task: string, kit: Choice[], remembered: Record<string, boo
   /** The word that names it. A common word counts when the name has nothing else, or when another word of the task fits too. */
   const named = (n: string) => { const all = parts(n), got = hit(all), same = new Set(got.map(stem)); return strong(got)[0] ?? (same.size > 1 || (same.size === 1 && new Set(all.map(stem)).size === 1) ? got[0] : undefined) }
   // When the task names one skill of a plugin, the plugin's name does not bring the others along.
-  const narrowed = new Set(kit.filter((k) => named(split(k.name).own)).map((k) => split(k.name).plugin))
+  // A skill that repeats the plugin's name, like "chisle:chisle-audit", needs a word of its own for that.
+  const narrows = (k: Choice) => { const { plugin, own } = split(k.name), shared = new Set(parts(plugin).map(stem)); return !!named(own) && hit(parts(own)).some((w) => !shared.has(stem(w))) }
+  const narrowed = new Set(kit.filter(narrows).map((k) => split(k.name).plugin))
   return kit.map((k) => {
     if (now[k.id] !== undefined) return { ...k, on: now[k.id]!, why: 'Your choice' }
     if (remembered[k.id] !== undefined) return { ...k, on: remembered[k.id]!, why: remembered[k.id] ? 'You turned it on here before' : 'You turned it off here before' }

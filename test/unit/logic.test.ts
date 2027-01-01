@@ -58,6 +58,12 @@ describe('choosing tools', () => {
     const names = (t: string) => pick(t, [...kit, ...more]).filter((k) => k.on).map((k) => k.name)
     expect(names('Fix the total in cart.js, then run npm test to check it')).toEqual([]); expect(names('run a compliance check')).toEqual(['legal:compliance-check']); expect(names('take a screenshot in the browser')).toEqual(['playwright', 'chrome-devtools'])
   })
+  test('the name of a plugin alone brings all its skills, also when one of them repeats it', () => {
+    const kit: Choice[] = ['chisle:chisle-audit', 'chisle:vendor-check'].map((name) => ({ id: 'z:' + name, kind: 'skill', name, desc: '' }))
+    const on = (task: string) => pick(task, kit).filter((k) => k.on).map((k) => k.name)
+    expect(on('Use chisle')).toEqual(['chisle:chisle-audit', 'chisle:vendor-check'])
+    expect(on('Use chisle to audit this')).toEqual(['chisle:chisle-audit'])
+  })
   test('one skill of a plugin does not bring the others', () => {
     const more: Choice[] = [['superpowers:systematic-debugging', 'Use when a test fails'], ['superpowers:brainstorming', 'Use before creative work'], ['chisle:chisle-audit', 'Audit a comment or line in src'], ['docs', 'Write a doc, comment or guide in npm projects']].map(([name, desc]) => ({ id: 'z:' + name, kind: 'skill', name: name!, desc: desc! }))
     const names = (t: string) => pick(t, more).filter((k) => k.on).map((k) => k.name)
