@@ -113,6 +113,15 @@ describe('real Codex', () => {
     expect(await account(m.agents[0]!, await loginEnv(), w.repo)).toMatchObject({ signedIn: true, account: 'Own provider' })
   })
 
+  it('leaves out skills that come with the repository, in the copy the agent works in', async () => {
+    for (const n of ['team-deploy', 'team-docs', 'team-draft']) { fs.mkdirSync(path.join(w.repo, '.agents/skills', n), { recursive: true }); fs.writeFileSync(path.join(w.repo, '.agents/skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: d\n---\nbody`) }
+    // The draft is not committed, so the agent's copy does not have it. That must not get in the way.
+    execFileSync('git', ['add', '.agents/skills/team-deploy', '.agents/skills/team-docs'], { cwd: w.repo }); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'skills'], { cwd: w.repo })
+    const c = await m.catalog(w.repo, 'codex'); expect(c.kit.map((k) => k.id)).toEqual(expect.arrayContaining(['skill:team-deploy', 'skill:team-docs']))
+    const id = await begin(() => ({ text: 'ok' }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'team-deploy', why: '' })) }); await finished(id)
+    const said = JSON.stringify(api.reqs[0]); expect(said).toContain('team-deploy/SKILL.md'); expect(said).not.toContain('team-docs/SKILL.md'); expect(said).not.toContain('write-docs/SKILL.md')
+  })
+
   it('lists the tool servers that come with plugins, and leaves them out', async () => {
     const at = path.join(w.base, 'market'), demo = path.join(at, 'plugins/demo'), put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)) }
     put(path.join(at, '.agents/plugins/marketplace.json'), { name: 'mkt', interface: { displayName: 'M' }, plugins: [{ name: 'demo', source: { source: 'local', path: './plugins/demo' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'x' }] })

@@ -53,10 +53,11 @@ export async function codexCatalog(program: string, env: Env, root: string, trus
     const kit: Choice[] = [], servers: Record<string, unknown> = {}
     for (const [name, d] of Object.entries((c.config?.mcp_servers ?? {}) as Record<string, any>)) if (d?.enabled !== false) kit.push({ id: `mcp:${name}`, kind: 'mcp', name, desc: hide(oneLine(d.command ? [d.command, ...(d.args ?? [])].join(' ') : String(d.url ?? ''), 200)) })
     for (const x of extra) if (!c.config?.mcp_servers?.[x.name]) kit.push({ id: `mcp:${x.plugin}/${x.name}`, kind: 'mcp', name: x.name, desc: `From the plugin ${x.plugin.split('@')[0]}` })
+    // Codex 0.180.0 tells the model only the name and a short path of each skill, never the description.
     for (const k of (s.data?.[0]?.skills ?? []) as any[]) if (k.enabled) {
       const id = `skill:${k.name}`
       servers[id] = k.path
-      kit.push({ id, kind: 'skill', name: k.name, desc: oneLine(k.shortDescription ?? k.description ?? '', 400), tokens: Math.ceil((k.name.length + (k.description?.length ?? 0)) / 4) })
+      kit.push({ id, kind: 'skill', name: k.name, desc: oneLine(k.shortDescription ?? k.description ?? '', 400), tokens: Math.ceil((2 * k.name.length + 23) / 4) })
     }
     return { kit, servers }
   })
