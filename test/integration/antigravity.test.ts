@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { account } from '../../src/service/accounts.ts'
+import { account, login } from '../../src/service/accounts.ts'
 import { inspect, loginEnv } from '../../src/service/find.ts'
 import { Manager } from '../../src/service/manager.ts'
-import { all } from '../../src/service/procs.ts'
+import { all, endTree } from '../../src/service/procs.ts'
 import { Store } from '../../src/service/store.ts'
 import type { NewSession } from '../../src/shared/protocol.ts'
 import { sessionCode } from '../../src/shared/state.ts'
@@ -68,6 +68,15 @@ describe('real Antigravity', () => {
     const id = await begin(() => ({ text: 'no' })); await until(() => main(id).stop, 'the stop')
     expect(main(id).stop).toMatchObject({ cause: 'signedout', head: 'Antigravity is not signed in' }); expect(api.reqs).toEqual([])
     expect(main(id).items.find((i) => i.kind === 'user')!.unsent).toBe(true)
+  })
+
+  it.runIf(process.platform === 'linux')('opens its own sign-in page in the browser', async () => {
+    const bin = path.join(w.base, 'bin'), seen = path.join(w.base, 'opened'), agy = path.join(bin, 'agy'); fs.mkdirSync(bin); fs.symlinkSync(fs.realpathSync(m.agents[0]!.path!), agy)
+    fs.writeFileSync(path.join(bin, 'xdg-open'), `#!/bin/sh\necho "$1" >> '${seen}'\n`, { mode: 0o755 })
+    const e = { ...(process.env as Record<string, string>), PATH: `${bin}:${process.env.PATH}`, DISPLAY: ':99' }; let closed = false
+    await login({ ...m.agents[0]!, path: agy }, e, w.home, () => { closed = true }); await until(() => fs.existsSync(seen), 'the browser'); expect(fs.readFileSync(seen, 'utf8')).toMatch(/^https?:\/\//); expect(closed).toBe(false)
+    for (const p of (await all()).filter((x) => x.args.startsWith(agy))) await endTree(p.pid)
+    await until(() => closed, 'the end of the sign-in')
   })
 
   it('explains a refused key, and goes on after it', async () => {
