@@ -85,7 +85,9 @@ describe('processes', () => {
     // Not started by Node: Node takes its children with it on Windows, and an agent's program may not.
     const code = `while ($true) { Start-Process -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e','setTimeout(()=>{},83000)'; Start-Sleep -Milliseconds 100 }`
     await all(COLD); const c = spawn('powershell.exe', ['-NoProfile', '-Command', code], { stdio: 'ignore' }), left = async () => (await all()).filter((p) => /node\.exe"?\s+-e\s+"?setTimeout\(\(\)=>\{\},83000\)/.test(p.args))
-    await new Promise((r) => setTimeout(r, 3000)); expect((await left()).length).toBeGreaterThan(0)
+    // PowerShell can take many seconds to start on a busy computer.
+    for (let n = 0; n < 30 && !(await left()).length; n++) await new Promise((r) => setTimeout(r, 500))
+    await new Promise((r) => setTimeout(r, 1000)); expect((await left()).length).toBeGreaterThan(0)
     await endTree(c.pid!); const l = await left(); await end(l); expect(l.length).toBe(0)
   }, 120_000)
   it.skipIf(process.platform === 'win32')('ends the program itself even when the system lists nothing', async () => {
