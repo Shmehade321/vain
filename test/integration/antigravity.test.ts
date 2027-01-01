@@ -106,7 +106,7 @@ describe('real Antigravity', () => {
 
   it('does not call a question refused that Pause closed', async () => {
     const id = await begin((b) => (has(b, 'Continue where') ? { text: 'went on' } : { tools: [shell(js('1'))] })); await ask(id); m.pause(id); await nap(500)
-    const step = main(id).items.find((i) => i.verb === 'Ran')!; expect(step.ok).toBe(false); expect(step.refused).toBeUndefined(); m.unpause(id); await finished(id); expect(main(id).items.at(-1)!.text).toBe('went on')
+    const step = main(id).items.find((i) => i.verb === 'Ran')!; expect(step).toMatchObject({ ok: false, unrun: true }); expect(step.refused).toBeUndefined(); m.unpause(id); await finished(id); expect(main(id).items.at(-1)!.text).toBe('went on')
   })
 
   it('remembers an exact command for the session, and no other', async () => {

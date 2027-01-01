@@ -150,6 +150,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     for (const [id, s] of steps) {
       steps.delete(id)
       if (s.daemon) host.itemDone(s.agent, id, { ok: true, res: 'Runs in the background' })
+      else if (closed.delete(id)) host.itemDone(s.agent, id, { ok: false, unrun: true, res: 'Stopped before it ran' })
       else host.itemDone(s.agent, id, { ok: false, res: r.stopReason === 'cancelled' ? 'Stopped' : 'Antigravity did not say how it ended' })
     }
     // Antigravity ends a turn only when every subagent has ended, and ends them all when it is cancelled.
@@ -259,6 +260,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       if (x.status === 'completed' && was !== after) host.edited(agent, file, was, after)
     }
     if (refused.delete(step.id)) { host.itemDone(agent, step.id, { ok: false, refused: true }); return }
+    if (closed.delete(step.id)) { host.itemDone(agent, step.id, { ok: false, unrun: true, res: 'Stopped before it ran' }); return }
     if (cut && !ok) { host.itemDone(agent, step.id, { ok: false, res: 'Stopped' }); return }
     const output = step.command !== undefined ? printed(text) : text
     await host.after(step, { ok, output, sent: output })
@@ -267,6 +269,8 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   // ---- what it asks
 
   const refused = new Set<string>()
+  /** Steps whose question vain closed itself, such as for a pause. */
+  const closed = new Set<string>()
   const silent = (agent: string) => stopping || ended || stopped.has(agent) || held.has('main')
   async function gate(agent: string) { await gates.get(agent)?.wait }
   async function ask(m: string, p: any): Promise<unknown> {
@@ -281,6 +285,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       const agent = agentOf(str(t.toolCallId)), yes = await allowed(agent, t)
       const option = (p.options ?? []).find((x: any) => (yes ? x.kind === 'allow_once' : /^reject/.test(x.kind)))
       if (!silent(agent) && agent === 'main') refusal = yes === false
+      if (yes === undefined) closed.add(str(t.toolCallId))
       if (yes === false && !silent(agent)) refused.add(str(t.toolCallId))
       return { outcome: option && !(held.has('main') || stopping) ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
     }
