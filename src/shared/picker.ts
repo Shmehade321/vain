@@ -38,7 +38,7 @@ export function pick(task: string, kit: Choice[], remembered: Record<string, boo
     if (now[k.id] !== undefined) return { ...k, on: now[k.id]!, why: 'Your choice' }
     if (remembered[k.id] !== undefined) return { ...k, on: remembered[k.id]!, why: remembered[k.id] ? 'You turned it on here before' : 'You turned it off here before' }
     if (k.untrusted) return { ...k, on: false, why: 'Comes with this repository. Turn it on if you trust it' }
-    if (!enabled) return { ...k, on: true, why: 'Choosing tools is off in Settings' }
+    if (!enabled) return { ...k, on: true, why: 'Loaded as usual' }
     const { plugin, own } = split(k.name)
     const first = named(own) ?? (plugin && !narrowed.has(plugin) ? strong(hit(parts(plugin)))[0] : undefined) ?? hit(HINTS.filter(([re]) => re.test(own)).flatMap(([, w]) => w))[0]
     if (first) return { ...k, on: true, why: `You wrote “${first}”` }

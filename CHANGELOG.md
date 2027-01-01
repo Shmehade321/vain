@@ -13,6 +13,10 @@ The first public beta. Run Claude, Codex and Google Antigravity side by side, se
 
 The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm. It is not part of vain and is under Anthropic's terms.
 
+### Saving tokens
+
+Vain can choose the tools for each task and trim long command output. Both are experimental and off at first: in 16 longer test sessions all savings together saved 0.6% with Claude and 4.5% with Codex. Vain does hold an agent that repeats the same failure three times, and asks you how to go on.
+
 ### Known limits
 
 - **The installers are not signed.** macOS and Windows stop them the first time. The README says how to open them.

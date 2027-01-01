@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const SAVINGS = ['pick', 'trim', 'loop']
+/** These change what an agent gets to know, so they need proof before they may be on by default. Holding a stuck agent only asks the person. */
+export const PROVE = ['pick', 'trim']
 const TASKS = 30, RUNS = 3
 
 /** Changes with the code that decides what a saving does, so an old result cannot approve new behaviour. */

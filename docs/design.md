@@ -77,7 +77,7 @@ A session is *Ready to review* only when the main agent has finished **and** no 
 
 Shell commands are not contained by the outside-folder check; only the agent's sandbox does that. *Progress* is a file changing to content not seen before in the session, reading a file for the first time, or a command passing that last failed. *Cost-weighted tokens* are new input ×1, cache writes ×1.25, cache reads ×0.1, output ×5.
 
-**Release rule.** `bench/` holds 30 small coding tasks with hidden tests. Each can be run with no savings, all savings, or one saving at a time, three times each. Thirty tasks reveal large quality drops, not small ones. `pnpm release:check` refuses a public release while any saving that is on by default, alone or all together, lacks a stored result showing at least as many passes. The suggestion to start a new conversation changes nothing by itself and is not measured. Preview builds are exempt and say "Not benchmarked yet" beside each saving.
+**Release rule.** `bench/` holds 30 small coding tasks with hidden tests. Each can be run with no savings, all savings, or one saving at a time, three times each. Thirty tasks reveal large quality drops, not small ones. `pnpm release:check` refuses a public release while choosing tools or trimming output is on by default, alone or together, without a stored result showing at least as many passes. In the first beta both are off and marked experimental. Holding a stuck agent and suggesting a new conversation only ask the person, so they are on without a result. Preview builds are exempt.
 
 ## Explaining failures
 

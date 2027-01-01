@@ -14,7 +14,7 @@ if (!file) throw new Error('Package the app first: pnpm build && pnpm exec elect
 
 const w = world('package'), port = 20_000 + Math.floor(Math.random() * 20_000)
 const api = await anthropic((b) => (JSON.stringify(b.messages).includes('tool_result') ? { text: 'The packaged app works.' } : { tools: [sh('node -e "for(let i=0;i<3000;i++)console.log(\'row\',i)"')] }))
-fs.writeFileSync(path.join(w.data, 'theme'), 'dark'); fs.writeFileSync(path.join(w.data, 'settings.json'), JSON.stringify({ recents: [w.repo] }))
+fs.writeFileSync(path.join(w.data, 'theme'), 'dark'); fs.writeFileSync(path.join(w.data, 'settings.json'), JSON.stringify({ recents: [w.repo], savings: { pick: true, trim: true } }))
 const app = spawn(path.resolve(file), [`--remote-debugging-port=${port}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], { stdio: 'ignore', env: { ...env(w, { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' }), ...Object.fromEntries(['HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))), DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' } })
 let code = 1
 try {

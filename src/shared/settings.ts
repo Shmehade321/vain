@@ -15,7 +15,8 @@ export interface Settings {
   repos: Record<string, RepoPrefs>
 }
 export const DEFAULTS: Settings = {
-  savings: { pick: true, trim: true, loop: true, handover: true },
+  // Choosing tools and trimming change what an agent knows, and were not shown to save much. People can switch them on.
+  savings: { pick: false, trim: false, loop: true, handover: true },
   loopCount: 3, budget: 200_000, quietSeconds: 120, trimOver: 8_000, handoverPercent: 60,
   paths: {}, auth: { claude: 'key', codex: 'plan', antigravity: 'plan' }, recents: [], repos: {},
 }

@@ -10,7 +10,7 @@ export async function rig(name: string, script: Script, prepare: (w: World) => v
   const w = world(name), api = await anthropic(script)
   prepare(w)
   fs.writeFileSync(path.join(w.data, 'theme'), 'dark')
-  fs.writeFileSync(path.join(w.data, 'settings.json'), JSON.stringify({ recents: [w.repo] }))
+  fs.writeFileSync(path.join(w.data, 'settings.json'), JSON.stringify({ recents: [w.repo], savings: { pick: true, trim: true } }))
   const open = async (r: Rig) => {
     const t = Date.now()
     r.app = await _electron.launch({ args: ['.', '--no-sandbox', '--force-device-scale-factor=2'], env: { ...env(w, { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' }), VAIN_AGENT_SDK: path.resolve('node_modules/@anthropic-ai/claude-agent-sdk'), DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '', ...more } })
