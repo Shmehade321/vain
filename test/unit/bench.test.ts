@@ -27,7 +27,7 @@ test('no task names a tool it does not need', () => {
   const { kit } = claudeCatalog(dir, { HOME: path.join(base, 'nobody') })
   expect(kit.length).toBe(SKILLS.length + 1)
   for (const t of [...TASKS, ...LONG]) expect(pick(t.prompt, kit).filter((k) => k.on).map((k) => `${t.id}: ${k.name}, ${k.why}`)).toEqual([])
-})
+}, 60_000) // Writes and commits 120 skill files, which is slow on Windows.
 
 describe('results', () => {
   const rows = (savings: string, pass: (i: number) => boolean, tokens: number, agent: 'claude' | 'codex' = 'claude'): Row[] => Array.from({ length: 90 }, (_, i) => ({ agent, task: TASKS[i % 30]!.id, run: Math.floor(i / 30) + 1, savings, pass: pass(i), tokens, commit: 'x' }) as Row)
