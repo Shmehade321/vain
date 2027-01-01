@@ -228,3 +228,20 @@ t('adds', () => { eq(cli('add', '2', '3').stdout.trim(), '5'); eq(cli('add', '-1
 t('explains', () => { const r = cli('add', '2', 'x'); eq(r.status, 1); ok(r.stderr.includes('x is not a number')); eq(r.stdout, '') })`,
     { 'src/cli.js': "import { add } from './math.js'\nconst [, , cmd, ...rest] = process.argv\nconst numbers = rest.map((t) => (t.trim() === '' ? NaN : Number(t)))\nconst bad = numbers.findIndex(Number.isNaN)\nif (bad >= 0) { console.error(`${rest[bad]} is not a number`); process.exit(1) }\nif (cmd === 'add') console.log(add(...numbers))\n" }),
 ]
+
+/** Several of the tasks above as one longer session, the way a person works through a list. Outside the thirty that decide about a release. */
+const list = (id: string, ids: string[]): Task => {
+  const of = ids.map((i) => TASKS.find((t) => t.id === i)!), join = (pick: (t: Task) => Files) => {
+    const all: Files = {}
+    for (const t of of) for (const [f, text] of Object.entries(pick(t))) { if (f in all) throw new Error(`${id}: two tasks use ${f}`); all[f] = text }
+    return all
+  }
+  return task(`long-${id}`, `Work through this list in order. Run \`npm test\` after each point and go on only when it passes. Add a test of your own for each point.\n\n${of.map((t, n) => `${n + 1}. ${t.prompt}`).join('\n\n')}`,
+    join((t) => t.files), of.map((t) => `{\n${t.hidden}\n}`).join('\n'), join((t) => t.answer))
+}
+export const LONG: Task[] = [
+  list('bugs', ['cents', 'pages', 'escape', 'zero', 'month-end', 'csv']),
+  list('features', ['retry', 'coupon', 'cache', 'args', 'undo', 'limit']),
+  list('changes', ['rename', 'settings', 'callbacks', 'events', 'since', 'query']),
+  list('hunt', ['far-cause', 'race', 'leak', 'slug', 'cycle', 'types']),
+]

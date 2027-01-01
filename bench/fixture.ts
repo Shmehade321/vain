@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url'
 import type { Task } from './tasks.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-/** Skills no task needs, like the ones that pile up in a real setup. */
-export const SKILLS = ['kubernetes-rollout', 'brand-voice', 'quarterly-slides', 'terraform-modules', 'ios-screens', 'warehouse-models', 'incident-postmortem', 'podcast-editing', 'figma-tokens', 'contract-redlines', 'grafana-panels', 'translation-memory']
+/** Skills no task needs, like the ones that pile up in a real setup. One we looked at had 63 for Claude and 197 for Codex. */
+export const SKILLS = ['kubernetes-rollout', 'brand-voice', 'quarterly-slides', 'terraform-modules', 'ios-screens', 'warehouse-models', 'incident-postmortem', 'podcast-editing', 'figma-tokens', 'contract-redlines', 'grafana-panels', 'translation-memory',
+  ...['salesforce', 'kafka', 'android', 'webinar', 'payroll', 'podcast', 'newsletter', 'snowflake', 'onboarding', 'trademark', 'airflow', 'shopify'].flatMap((n) => [`${n}-handbook`, `${n}-audits`, `${n}-rollouts`, `${n}-dashboards`])]
 const about = (n: string) => `Guides ${n.replace('-', ' ')} from start to finish. Covers the naming rules, the review steps, the approval list, common mistakes with their remedies, and the templates the group has agreed on. Consult it whenever ${n.replace('-', ' ')} come up, before anything is drafted, and again before it is handed over.`
 
 const put = (dir: string, files: Record<string, string>) => { for (const [f, t] of Object.entries(files)) { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t) } }

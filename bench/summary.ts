@@ -22,7 +22,7 @@ export function read(dir: string): Row[] {
 /** Compares each saving with no savings for the same agent and model. A saving counts only when all runs are there. */
 export function summary(rows: Row[]): Record<string, Line> {
   const sets = new Map<string, Record<string, Map<string, Row>>>()
-  for (const r of rows) if (r.run <= RUNS) { const k = `${r.agent} ${r.model ?? ''}`; if (!sets.has(k)) sets.set(k, {}); (sets.get(k)![r.savings] ??= new Map()).set(`${r.task} ${r.run}`, r) }
+  for (const r of rows) if (r.run <= RUNS && !r.task.startsWith('long-')) { const k = `${r.agent} ${r.model ?? ''}`; if (!sets.has(k)) sets.set(k, {}); (sets.get(k)![r.savings] ??= new Map()).set(`${r.task} ${r.run}`, r) }
   const full = (m?: Map<string, Row>): m is Map<string, Row> => m?.size === TASKS * RUNS, sum = (m: Map<string, Row>, f: (r: Row) => number) => [...m.values()].reduce((n, r) => n + f(r), 0)
   const out: Record<string, Line & { used: number; was: number }> = {}
   for (const [key, set] of sets) for (const name of [...SAVINGS, 'all']) {
