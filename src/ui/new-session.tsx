@@ -45,7 +45,7 @@ export function NewSession() {
   const out = chosen.filter((k) => !k.on).reduce((n, k) => n + (k.tokens ?? 0), 0), info = app.agents.find((a) => a.kind === agent)
   const recents = [...new Set([folder, ...app.settings.recents].filter(Boolean))]
   const noSandbox = agent === 'antigravity' || (agent === 'claude' && app.platform === 'win32')
-  const small = app.settings.savings.step && agent !== 'antigravity'
+  const small = app.settings.savings.step && agent !== 'antigravity' && (agent !== 'codex' || app.settings.auth.codex === 'key' || !!app.settings.starts.codex)
   const mustAllow = agent === 'antigravity' && !!repo?.brings[agent].what.length && !trust
   const start = async () => {
     if (!repo || !text.trim() || busy || mustAllow) return

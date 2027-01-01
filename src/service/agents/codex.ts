@@ -64,7 +64,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
     main = r.thread.id; model = r.model ?? model
     if (o.step && !level) {
-      const small = o.step.start ?? smaller('codex', model)
+      // A ChatGPT plan allows about as many messages with GPT-6.2 Sol as with GPT-6.3 Astra, so it only saves money on a key.
+      const small = o.step.start ?? (o.key ? smaller('codex', model) : undefined)
       // Not every plan has every model.
       const offered = small?.model ? await rpc.call('model/list', { limit: 200 }).then((x) => x.data.some((m: any) => m.model === small.model || m.id === small.model), () => false) : true
       if (small && offered) { level = { small, full: { model, ...(r.reasoningEffort ? { effort: r.reasoningEffort } : {}) }, up: false }; host.level(level) }

@@ -16,7 +16,7 @@ const saved = { ...process.env }
 afterEach(async () => { await m.close(); api.close(); Object.assign(process.env, saved); w.clean() })
 /** The check passes once cart.js says "right". */
 const CHECK = `node -e "const ok = require('fs').readFileSync('cart.js', 'utf8').includes('right'); console.log(ok ? 'fine' : 'CHECKSAYS wrong total'); process.exit(ok ? 0 : 1)"`
-async function open(agent: 'claude' | 'codex', starts = '') {
+async function open(agent: 'claude' | 'codex', starts = agent === 'codex' ? 'gpt-6.2-sol' : '') {
   w = world(`step ${agent}`); api = await (agent === 'claude' ? anthropic : openai)(() => ({ text: 'ok' }))
   const e = env(w, agent === 'claude' ? { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' } : { STUB_KEY: 'x' })
   for (const k of Object.keys(process.env)) delete process.env[k]
@@ -80,6 +80,9 @@ describe.each(['claude', 'codex'] as const)('starting small with real %s', (agen
     await m.up(b); await m.send(b, 'main', 'Go on'); await until(() => api.reqs.length > 2, 'the next turn'); await finished(b); expect(how(api.reqs.at(-1))).toBe(FULL)
   }, 60_000)
 })
+it('does not choose a smaller start for Codex on a plan', async () => {
+  await open('codex', ''); const id = await begin('codex', () => ({ text: 'ok' })); await finished(id); expect(how(api.reqs[0])).toBe('gpt-6.3-astra high'); expect(s(id).level).toBeUndefined()
+}, 60_000)
 it('stops a check that is still running, with the session', async () => {
   await open('claude'); const id = await begin('claude', script('claude'), { check: 'node -e "setTimeout(() => {}, 60000)"' })
   const t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
