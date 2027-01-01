@@ -8,7 +8,7 @@ Run several coding agents at once, see what each one is doing, and find out why 
 
 Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [Google Antigravity](https://antigravity.google) you already have. It runs on your own computer, with your own Claude API key, and your own plan or API key for Codex and Antigravity. It is not made or endorsed by Anthropic, OpenAI or Google.
 
-> **This is a beta.** Three ways to save tokens are experimental and off at first. Two saved very little in our first tests, and the third, starting on a smaller model, saved more than half on easy tasks and 13% on harder ones. We are working on the second number. See [Benchmark](#benchmark).
+> **This is a beta.** Three ways to save tokens are experimental and off at first. Two saved very little in our first tests, and the third, starting on a smaller model, cost 35% less with Claude and used roughly 66% less of a ChatGPT plan with Codex in our harder tests, which were few. See [Benchmark](#benchmark).
 
 ## What it does
 

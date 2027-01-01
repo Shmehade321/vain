@@ -59,7 +59,8 @@ export async function ask(c: Case, base: string, program: string) {
   m.agents = [await inspect(c.agent, undefined, false)]
   let usage: Usage | undefined
   const { kit, servers } = await m.catalog(repo, c.agent), start = c.agent === 'claude' ? startClaude : startCodex
-  const one = look(start, { dir: repo, root: repo, outputs: work, program, env: await loginEnv(), model: c.model, bare: ROLE, approvals: 'ask', kit: kit.map((k) => ({ ...k, on: false, why: 'Benchmark' })), servers, trust: false, used: {}, trimOver: 0 }, question([c.task.prompt], await changes(repo, 'HEAD~1', 'HEAD')), { pid() {}, usage(u) { usage = u } })
+  const one = look(start, { dir: repo, root: repo, outputs: work, program, env: await loginEnv(), model: c.model, bare: ROLE, approvals: 'ask', kit: kit.map((k) => ({ ...k, on: false, why: 'Benchmark' })), servers, trust: false, used: {}, trimOver: 0 }, // The finished work comes without new tests, and that should not be what the look finds.
+    question([c.task.prompt.replace(/\s*Extend the tests\.$/, '')], await changes(repo, 'HEAD~1', 'HEAD')), { pid() {}, usage(u) { usage = u } })
   try {
     const said = await one.answer
     return { agent: c.agent, model: c.model, task: c.task.id, planted: c.planted?.what, found: said === undefined ? undefined : !!verdict(said), said, tokens: usage ? Math.round(weighted(usage, c.model)) : 0, seconds: Math.round((Date.now() - began) / 1000) }
