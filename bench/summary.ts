@@ -12,7 +12,11 @@ const TASKS = 30, RUNS = 3
 /** Changes with the code that decides what a saving does, so an old result cannot approve new behaviour. */
 export function code(root = path.join(import.meta.dirname, '..')): string {
   const h = createHash('sha256')
-  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/shared/models.ts', 'src/service/step.ts', 'src/service/review.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/hard.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/shared/models.ts', 'src/service/step.ts', 'src/service/review.ts', 'src/service/agents/claude.ts', 'src/service/agents/codex.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/hard.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+  // Most of the manager has nothing to do with savings, so only its part about starting small counts.
+  const part = /\/\/ ---- starting small[^]*?\/\/ ----/.exec(fs.readFileSync(path.join(root, 'src/service/manager.ts'), 'utf8').replace(/\r\n/g, '\n'))
+  if (!part) throw new Error('The part about starting small is no longer in manager.ts.')
+  h.update(part[0])
   return h.digest('hex').slice(0, 12)
 }
 

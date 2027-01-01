@@ -61,7 +61,7 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
     case 'now': agent(e.agent, (a) => ({ ...a, now: e.now })); break
     case 'item': agent(e.agent, (a) => ({ ...a, items: [...a.items, { ...e.item, t: e.t }], now: e.item.kind === 'tool' ? doing(e.item) : a.now })); break
     case 'itemDone': agent(e.agent, (a) => ({ ...a, items: a.items.map((i) => (i.id === e.id ? { ...i, end: e.t, ...e.patch } : i)) })); break
-    case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window, cost: e.usage.cost ?? a.usage.cost, by: e.usage.by ?? a.usage.by, exactBy: e.usage.exactBy ?? a.usage.exactBy, since: e.usage.since ?? a.usage.since } })); break
+    case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window, cost: e.usage.cost ?? a.usage.cost, by: e.usage.by ?? a.usage.by, exactBy: e.usage.exactBy ?? a.usage.exactBy, since: e.usage.since ?? a.usage.since, own: e.usage.own ?? a.usage.own } })); break
     case 'snapshot': next.snapshot = { n: e.n, commit: e.commit, files: e.files, plus: e.plus, minus: e.minus, skipped: e.skipped }; if (e.n !== s.snapshot.n) next.committed = undefined; break
     case 'ask': next.asks = [...s.asks.filter((a) => a.id !== e.ask.id), e.ask]; break
     case 'askNote': next.asks = s.asks.map((a) => (a.id === e.id ? { ...a, note: e.note } : a)); break

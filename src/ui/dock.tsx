@@ -82,14 +82,14 @@ export function Dock({ s, a, openAgent }: { s: SessionState; a: AgentState; open
     {ask ? <AskCard key={ask.id} s={s} ask={ask} more={s.asks.length - 1} /> : stop && <StopCard s={s} a={stop} redirect={(d) => { if (stop.id !== a.id) { drafts.set(`${s.id} ${stop.id}`, d); openAgent(stop.id) } else type(d); setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('#reply'); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length) }, 60) }} />}
     {!ask && held.length > 1 && <p class="hint more-held">{plural(held.length - 1, 'other agent')} also held. Open {held.length > 2 ? 'them' : 'it'} from the timeline.</p>}
     {!ask && !stop && app.settings.savings.handover && pct >= app.settings.handoverPercent && !['work', 'paused'].includes(s.agents[0]!.code) && <section class="card"><h3>This conversation fills {pct}% of the model's memory</h3><p>Every message now resends about {tokens(s.agents[0]!.usage.context)} tokens. A new conversation with a short handover costs less.</p><div class="acts"><Button kind="go" onClick={() => set({ tab: 'Context' })}>Prepare a handover</Button></div></section>}
-    <div class="composer">
+    {a.id.startsWith('look-') ? <p class="hint">The second look takes no messages. <Button kind="line" onClick={() => openAgent('main')}>Write to the main agent</Button></p> : <div class="composer">
       <textarea id="reply" ref={box} rows={2} aria-label={label} placeholder={label} value={text} onInput={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }} />
       <div class="foot">
         <Button class="loaded" onClick={() => set({ tab: 'Context' })}>{on ? `${on} of ${s.kit.length} tools and skills loaded` : s.kit.length ? 'No extra tools loaded' : s.agent === 'antigravity' ? 'Loads all its own tools' : 'No tools to load'}</Button>
         <span class="grow" />{s.level && !s.level.up ? <span>{rungName(s.level.small, s.model ?? 'Usual model')}</span> : (s.model ?? s.level?.full.model) && <span>{s.model ?? s.level?.full.model}</span>}<AgentTag k={s.agent} />
         <Button kind="go" class="send" aria-label="Send" disabled={!text.trim() || busy} onClick={() => void send()}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" /></svg></Button>
       </div>
-    </div>
+    </div>}
   </div>
 }
 const name = (a: AgentState) => (a.id === 'main' ? 'the main agent' : a.name)

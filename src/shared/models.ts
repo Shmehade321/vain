@@ -31,7 +31,7 @@ export const merge = (a: Record<string, Counts> = {}, b: Record<string, Counts> 
 /** Everything a model was given. */
 export const taken = (by: Record<string, Counts> = {}) => Object.values(by).reduce((n, c) => n + c.input + c.cacheWrite + c.cacheRead, 0)
 /** What a session used, by model. The agent program's own count wins where it has given one. */
-export function usedBy(s: Pick<SessionState, 'agents'>): Record<string, Counts> {
+export function usedBy(s: { agents: Pick<SessionState['agents'][number], 'usage'>[] }): Record<string, Counts> {
   const main = s.agents[0]!, out: Record<string, Counts> = {}
   // Another program of the same session, such as a second look, has a count of its own.
   if (main.usage.exactBy) return s.agents.reduce((n, a) => merge(n, a.usage.exactBy && merge(a.usage.exactBy, a.usage.since)), {} as Record<string, Counts>)

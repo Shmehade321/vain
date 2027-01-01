@@ -92,11 +92,15 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const seen = new Set<string>(), totals = new Map<string, Counts>(Object.entries(o.used).map(([k, u]) => [k, { input: u.input, cacheWrite: u.cacheWrite, cacheRead: u.cacheRead, output: u.output }]))
   // An earlier program may have been ended before it gave its own count. Its last steps are in `since`.
   const was = o.used.main?.exactBy ? merge(o.used.main.exactBy, o.used.main.since) : { '': Object.values(o.used).reduce((n, u) => add(n, u), NONE) }
+  /** What Claude Code's count may hold already: this conversation's part, without and with the steps after the last count. Earlier conversations are never in it. */
+  const last = o.used.main, mine = o.resume ? (last?.own?.by ?? last?.exactBy) : {}, cost = o.resume ? (last?.own?.cost ?? last?.cost ?? 0) : 0
+  const held = o.resume ? [mine ?? {}, mine ? merge(mine, last?.since) : was] : []
+  let ours = { by: held[1] ?? {}, cost }
   let since: Record<string, Counts> = {}, counted = was, level = o.step?.level
   if (o.step && !level) { const small = o.step.start ?? smaller('claude', o.model ?? ''); if (small) { level = { small, full: o.model ? { model: o.model } : {}, up: false }; host.level(level) } }
   const small = level && !level.up ? level.small : {}, model = small.model ?? o.model
   const stopped = new Set<string>(), told = new Set<string>()
-  const contexts = new Map<string, number>()
+  const contexts = new Map<string, number>(), bare: string[] = []
   let window: number | undefined, stopping = false, ended = false, asked = false, waiting = true, child: ChildProcess | undefined, stderr = ''
   let first = true, blank: NodeJS.Timeout | undefined
   let problem: { kind: string; message: string } | undefined
@@ -251,10 +255,14 @@ export function startClaude(o: RunOptions, host: Host): Run {
     const ran = named(m.message.model)
     since = merge(since, { [ran]: delta })
     if (!m.error) contexts.set(agent, u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0))
-    if (!m.error) host.usage(agent, { context: contexts.get(agent)!, window, ...next, ...(agent === 'main' ? { exactBy: counted, since } : {}) }, delta, ran)
+    if (!m.error) host.usage(agent, { context: contexts.get(agent)!, window, ...next, ...(agent === 'main' ? { exactBy: counted, since, own: ours } : {}) }, delta, ran)
     // The main agent keeps the sum of all agents since the program's last own count.
-    if (!m.error && agent !== 'main') host.usage('main', { context: contexts.get('main') ?? 0, window, ...(totals.get('main') ?? NONE), exactBy: counted, since }, NONE)
-    m.message.content.forEach((c, n) => { if (c.type === 'text' && c.text.trim() && !m.error) host.item(agent, { id: `${m.uuid}-${n}`, kind: 'say', text: plain(c.text), cat: 'chat', sent: estimate(c.text), end: Date.now() }) })
+    if (!m.error && agent !== 'main') host.usage('main', { context: contexts.get('main') ?? 0, window, ...(totals.get('main') ?? NONE), exactBy: counted, since, own: ours }, NONE)
+    if (o.bare && !m.error) {
+      // One answer can come in several parts.
+      for (const c of m.message.content) if (c.type === 'text' && c.text.trim()) bare.push(plain(c.text))
+      if (bare.length) host.item(agent, { id: 'answer', kind: 'say', text: bare.join('\n\n'), cat: 'chat', end: Date.now() })
+    } else m.message.content.forEach((c, n) => { if (c.type === 'text' && c.text.trim() && !m.error) host.item(agent, { id: `${m.uuid}-${n}`, kind: 'say', text: plain(c.text), cat: 'chat', sent: estimate(c.text), end: Date.now() }) })
   }
 
   /** What Claude Code's count already held when this program started. It saves its totals with the conversation, but not when it is ended in the middle of a turn, and does not say so. */
@@ -262,7 +270,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
   /** Claude Code's own count for the whole session. The running count above estimates output. */
   function exact(used: Extract<SDKMessage, { type: 'result' }>['modelUsage']): Record<string, Counts> {
     const all = Object.entries(used).reduce((n, [m, u]) => merge(n, { [named(m)]: { input: u.inputTokens, cacheWrite: u.cacheCreationInputTokens, cacheRead: u.cacheReadInputTokens, output: u.outputTokens } }), {} as Record<string, Counts>)
-    if (!kept) { const old = taken(all) - taken(since), off = (x: Record<string, Counts>) => Math.abs(taken(x) - old); kept = [o.resume ? o.used.main?.exactBy ?? {} : {}, o.resume ? was : {}].reduce((a, b) => (off(b) < off(a) ? b : a), {}) }
+    if (!kept) { const old = taken(all) - taken(since), off = (x: Record<string, Counts>) => Math.abs(taken(x) - old); kept = held.reduce((a, b) => (off(b) < off(a) ? b : a), {}) }
+    ours = { by: all, cost: ours.cost }
     return merge(merge(was, all), Object.fromEntries(Object.entries(kept).map(([m, c]) => [m, { input: -c.input, cacheWrite: -c.cacheWrite, cacheRead: -c.cacheRead, output: -c.output }])))
   }
 
@@ -288,8 +297,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
         first = false
         working.delete('main')
         const t = totals.get('main')
-        if (t) { counted = exact(m.modelUsage); since = {} }
-        if (t) host.usage('main', { context: contexts.get('main') ?? 0, window, ...t, exactBy: counted, since, cost: (taken(kept) ? 0 : (o.used.main?.cost ?? 0)) + m.total_cost_usd }, NONE)
+        if (t) { counted = exact(m.modelUsage); ours.cost = m.total_cost_usd; since = {} }
+        if (t) host.usage('main', { context: contexts.get('main') ?? 0, window, ...t, exactBy: counted, since, own: ours, cost: (last?.cost ?? 0) - (taken(kept) ? cost : 0) + m.total_cost_usd }, NONE)
         host.state('main', 'done', 'Finished')
         if (!asked) { asked = true; q.getContextUsage().then((c) => { const cost: Record<string, number> = {}; for (const t of c.mcpTools ?? []) cost[`mcp:${t.serverName}`] = (cost[`mcp:${t.serverName}`] ?? 0) + t.tokens; host.costs(cost) }).catch(() => {}) }
       } else if (m.type === 'system') {

@@ -17,7 +17,7 @@ import { Manager } from '../src/service/manager.ts'
 import { look, question, ROLE, verdict } from '../src/service/review.ts'
 import { Store } from '../src/service/store.ts'
 import type { Usage } from '../src/shared/events.ts'
-import { weighted } from '../src/shared/models.ts'
+import { spent, usedBy } from '../src/shared/models.ts'
 import { make } from './fixture.ts'
 import { HARD } from './hard.ts'
 import type { Task } from './tasks.ts'
@@ -52,19 +52,21 @@ export function finish(task: Task, dir: string, p?: Planted) {
 export interface Case { agent: 'claude' | 'codex'; model: string; task: Task; planted?: Planted }
 export async function ask(c: Case, base: string, program: string) {
   const work = fs.realpathSync(fs.mkdtempSync(path.join(base, 'look '))), repo = path.join(work, 'shop'), began = Date.now()
-  fs.mkdirSync(repo); make(c.task, repo); finish(c.task, repo, c.planted)
-  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=Benchmark', '-c', 'user.email=benchmark@example.com', ...a], { cwd: repo, encoding: 'utf8' }).trim()
-  git('add', '-A'); git('commit', '-qm', 'work')
-  const m = new Manager(new Store(path.join(work, 'data')), () => {}, 5_000)
-  m.agents = [await inspect(c.agent, undefined, false)]
-  let usage: Usage | undefined
-  const { kit, servers } = await m.catalog(repo, c.agent), start = c.agent === 'claude' ? startClaude : startCodex
-  const one = look(start, { dir: repo, root: repo, outputs: work, program, env: await loginEnv(), model: c.model, bare: ROLE, approvals: 'ask', kit: kit.map((k) => ({ ...k, on: false, why: 'Benchmark' })), servers, trust: false, used: {}, trimOver: 0 }, // The finished work comes without new tests, and that should not be what the look finds.
-    question([c.task.prompt.replace(/\s*Extend the tests\.$/, '')], await changes(repo, 'HEAD~1', 'HEAD')), { pid() {}, usage(u) { usage = u } })
+  let m: Manager | undefined, one: ReturnType<typeof look> | undefined, usage: Usage | undefined
   try {
+    fs.mkdirSync(repo); make(c.task, repo); finish(c.task, repo, c.planted)
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=Benchmark', '-c', 'user.email=benchmark@example.com', ...a], { cwd: repo, encoding: 'utf8' }).trim()
+    git('add', '-A'); git('commit', '-qm', 'work')
+    m = new Manager(new Store(path.join(work, 'data')), () => {}, 5_000)
+    m.agents = [await inspect(c.agent, undefined, false)]
+    const { kit, servers } = await m.catalog(repo, c.agent), start = c.agent === 'claude' ? startClaude : startCodex
+    one = look(start, { dir: repo, root: repo, outputs: work, program, env: await loginEnv(), model: c.model, bare: ROLE, approvals: 'ask', kit: kit.map((k) => ({ ...k, on: false, why: 'Benchmark' })), servers, trust: false, used: {}, trimOver: 0 },
+      // The finished work comes without new tests, and that should not be what the look finds.
+      question([c.task.prompt.replace(/\s*Extend the tests\.$/, '')], await changes(repo, 'HEAD~1', 'HEAD')), { pid() {}, usage(u) { usage = u } })
     const said = await one.answer
-    return { agent: c.agent, model: c.model, task: c.task.id, planted: c.planted?.what, found: said === undefined ? undefined : !!verdict(said), said, tokens: usage ? Math.round(weighted(usage, c.model)) : 0, seconds: Math.round((Date.now() - began) / 1000) }
-  } finally { await one.stop(); await m.close(); fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
+    // By the names the program reports, because "sonnet" alone has no price.
+    return { agent: c.agent, model: c.model, task: c.task.id, planted: c.planted?.what, found: said === undefined ? undefined : !!verdict(said), said, tokens: usage ? Math.round(spent(usedBy({ agents: [{ usage }] }))) : 0, seconds: Math.round((Date.now() - began) / 1000) }
+  } finally { await one?.stop(); await m?.close(); fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }
 
 async function main() {

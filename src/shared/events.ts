@@ -45,7 +45,7 @@ export interface KitItem {
 export interface Edit { path: string; before: string | null; after: string | null }
 
 export interface Counts { input: number; cacheWrite: number; cacheRead: number; output: number }
-export interface Usage extends Counts { context: number; window?: number; cost?: number; /** The same tokens by model. */ by?: Record<string, Counts>; /** The agent program's own count for the whole session by model, subagents included. */ exactBy?: Record<string, Counts>; /** What was used since that count, by every agent. */ since?: Record<string, Counts> }
+export interface Usage extends Counts { context: number; window?: number; cost?: number; /** The same tokens by model. */ by?: Record<string, Counts>; /** The agent program's own count for the whole session by model, subagents included. */ exactBy?: Record<string, Counts>; /** What was used since that count, by every agent. */ since?: Record<string, Counts>; /** The part of that count, and of the cost, that belongs to the conversation that runs now. The rest is from earlier ones. */ own?: { by: Record<string, Counts>; cost: number } }
 
 export interface Item {
   id: string

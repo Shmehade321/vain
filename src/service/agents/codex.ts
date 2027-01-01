@@ -39,6 +39,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const now = (l: Level) => (l.up ? l.full : { ...l.full, ...l.small })
   const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
   const refused = new Set<string>()
+  /** What each subagent runs on, where Codex says so. It may differ from the main agent's model. */
+  const models = new Map<string, string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
   const agentOf = (thread: string) => (thread === main ? 'main' : thread)
   const threadOf = (agent: string) => (agent === 'main' ? main : agent)
@@ -104,12 +106,12 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
 
   function note(m: string, p: any) {
-    if (m === 'thread/started') { const t = p.thread; if (main && t.id !== main && t.parentThreadId) known(t.id, t.agentNickname ?? t.name ?? undefined); return }
+    if (m === 'thread/started') { const t = p.thread; if (main && t.id !== main && t.parentThreadId) { if (t.model) models.set(t.id, t.model); known(t.id, t.agentNickname ?? t.name ?? undefined) } return }
     if (m === 'account/rateLimits/updated') { limits(p.rateLimits, host); return }
     if (!p?.threadId || !main) return
     const agent = agentOf(p.threadId)
     if (agent !== 'main') known(agent)
-    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } }
+    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
@@ -125,8 +127,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
       const all = cut(t), u = o.resume ? o.used[agent] : undefined, was = totals.get(agent) ?? (u && all.output >= u.output ? u : undefined), old = was ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
       totals.set(agent, all)
       const delta = was || !o.resume ? { input: all.input - old.input, cacheWrite: all.cacheWrite - old.cacheWrite, cacheRead: all.cacheRead - old.cacheRead, output: all.output - old.output } : cut(last)
-      const mine = { ...by.get(agent) }; mine[model] = add(mine[model], delta); by.set(agent, mine)
-      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...all, by: mine }, delta, model)
+      const ran = models.get(agent) ?? model, mine = { ...by.get(agent) }; mine[ran] = add(mine[ran], delta); by.set(agent, mine)
+      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...all, by: mine }, delta, ran)
     } else if (m === 'error' && p.willRetry) host.now(agent, `Waiting to try again. ${oneLine(p.error.message, 120)}`)
     else if (m === 'turn/completed') {
       turns.delete(p.threadId)
@@ -153,7 +155,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
     steps.delete(i.id); before.delete(i.id)
     if (i.type === 'agentMessage') { if (i.text.trim()) host.item(agent, { id: i.id, kind: 'say', text: plain(i.text), cat: 'chat', sent: estimate(i.text), end: Date.now() }); return }
     if (i.type === 'contextCompaction') { host.item(agent, { id: i.id, kind: 'note', text: 'Codex summarized the conversation to make room', cat: 'chat', end: Date.now() }); return }
-    if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
+    if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) { if (i.model) models.set(t, i.model); if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60)) }
+    if (i.agentThreadId && i.model) models.set(i.agentThreadId, i.model)
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
     if (i.status === 'declined') { host.itemDone(agent, i.id, refused.delete(i.id) ? { ok: false, refused: true } : { ok: false, unrun: true, res: 'Stopped before it ran' }); return }

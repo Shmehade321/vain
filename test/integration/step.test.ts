@@ -118,3 +118,30 @@ it('can stop only the second look, or the whole session during it', async () => 
   const b = await during(); await m.stopAgent(b.id, 'main'); expect(sessionCode(s(b.id))).toBe('stopped'); await new Promise((go) => setTimeout(go, 500))
   expect(sessionCode(s(b.id))).toBe('stopped'); expect(b.look().code).toBe('stopped'); expect(s(b.id).level!.up).toBe(false)
 }, 60_000)
+it('looks again when a message cut the second look off, also without new changes', async () => {
+  await open('claude'); m.settings.look = true; let n = 0
+  const id = await begin('claude', async (b) => { const t = JSON.stringify(b.messages); if (t.includes('Another agent says')) { if (!n++) await new Promise((go) => setTimeout(go, 20_000)); return { text: 'OK' } } return t.includes('echo right') ? { text: 'done' } : { tools: [write('claude', 'right')] } })
+  const t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
+  await until(() => n === 1, 'the look'); clearInterval(t); await m.send(id, 'main', 'Is it done?'); await finished(id)
+  expect(n).toBe(2); expect(checks(id)).toEqual(['Passed']); expect(s(id).agents.filter((a) => a.name === 'Second look').map((a) => a.now)).toEqual(['Gave no answer', 'Found nothing wrong'])
+  await m.send(id, 'main', 'Thanks'); await until(() => main(id).items.filter((i) => i.text === 'done').length === 3, 'the answer'); await finished(id); expect(n).toBe(2)
+}, 60_000)
+it('checks the work of a Codex subagent that finishes after the main agent, and counts it by its own model', async () => {
+  await open('codex')
+  const id = await begin('codex', (b) => {
+    const t = JSON.stringify(b.input)
+    if (t.includes('SUBTASK') && !t.includes('MAINTASK')) return t.includes('echo right') ? { text: 'sub done' } : { tools: [write('codex', 'right')], wait: 2_500 }
+    return t.includes('function_call_output') ? { text: 'done' } : { tools: [{ name: 'spawn_agent', input: { task_name: 'fix', message: 'SUBTASK fix', model: 'gpt-6-luna', fork_turns: 'none' }, namespace: 'collaboration' }] }
+  })
+  await until(() => main(id).code === 'done', 'the main agent'); expect(s(id).agents[1]?.code).toBe('work'); expect(checks(id)).toEqual([])
+  const t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
+  await until(() => checks(id)[0] === 'Passed', 'the check'); clearInterval(t); await finished(id)
+  const ran = [...new Set(api.reqs.map((r: any) => r.model))].sort(); expect(Object.keys(usedBy(s(id))).sort()).toEqual(ran); expect(ran).toEqual(['gpt-6-luna', 'gpt-6.1-terra'])
+}, 60_000)
+it('keeps what earlier conversations used after a handover and a restart', async () => {
+  await open('claude'); const id = await begin('claude', () => ({ text: 'ok' }), { check: '' }); await finished(id)
+  const out = () => Object.values(usedBy(s(id))).reduce((n, u) => n + u.output, 0), one = out(), cost = main(id).usage.cost!; expect(one).toBeGreaterThan(0)
+  await m.fresh(id, 'Go on'); await until(() => api.reqs.length > 1, 'the new conversation'); await finished(id); expect(out()).toBe(2 * one)
+  await m.stopAgent(id, 'main'); await m.send(id, 'main', 'again'); await until(() => api.reqs.length > 2, 'the restart'); await finished(id)
+  expect(out()).toBe(3 * one); expect(main(id).usage.cost! / cost).toBeGreaterThan(2.5)
+}, 60_000)

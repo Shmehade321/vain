@@ -74,6 +74,8 @@ interface Live {
   checked?: string
   /** How many messages of the person the last second look covered. Each gets one look at most. */
   looked?: number
+  /** True while a second look is still owed, also after a message cut one off. */
+  due?: boolean
 }
 
 export class Manager {
@@ -326,7 +328,7 @@ export class Manager {
         // Woken by a subagent while everything is paused.
         if (c === 'work' && l.paused) { l.run?.hold(agent); emit({ type: 'agentState', agent, code: 'paused', now: 'Paused by you' }); return }
         emit({ type: 'agentState', agent, code: c, now })
-        if (c !== 'work') this.calm(id, agent)
+        if (c !== 'work') { this.calm(id, agent); this.late(id, l, turn) }
       },
       now: (agent, now) => { if (mine() && this.state(id).agents.find((a) => a.id === agent)?.now !== now) emit({ type: 'now', agent, now }) },
       item: (agent, item) => { if (item.verb === 'Ran') { l.lastCommand = item.text; if (mine()) l.ran = true } emit({ type: 'item', agent, item }) },
@@ -423,6 +425,13 @@ export class Manager {
     return this.settings.savings.step && s.check && !s.native && s.agent !== 'antigravity' ? { start: rung(this.settings.starts[s.agent]) } : undefined
   }
   private mayCheck(id: string) { const s = this.state(id); return !!s.level && !!s.check && s.agents[0]!.code === 'work' && !s.agents.some((a) => a.parent && ['work', 'held', 'paused'].includes(a.code)) }
+  /** The main agent can finish before its last subagent. The check waits for that one. If it wakes the main agent, the check waits again. */
+  private late(id: string, l: Live, turn: number) {
+    const s = this.state(id), main = s.agents[0]!
+    if (!l.run || !s.level || !s.check || main.code !== 'done' || s.agents.some((a) => a.parent && ['work', 'held', 'paused'].includes(a.code))) return
+    this.emit(id, { type: 'agentState', agent: 'main', code: l.paused ? 'paused' : 'work', now: l.paused ? 'Paused by you' : 'Checking the work' })
+    void this.guard(id, () => this.check(id, l, turn, main.now))
+  }
   private async uncheck(l: Live): Promise<boolean> {
     const c = l.check
     l.check = undefined
@@ -438,7 +447,7 @@ export class Manager {
     await this.settle(id)
     if (!mine()) return
     const s = this.state(id), command = s.check!, item = `check-${Date.now()}`, files = s.snapshot.commit
-    if (files === (l.checked ?? s.base)) return finish()
+    if (files === (l.checked ?? s.base)) return l.due && !s.level!.up && this.settings.look ? this.look(id, l, me, mine, finish) : finish()
     this.emit(id, { type: 'item', agent: 'main', item: { id: item, kind: 'tool', verb: 'Checked with', text: command, cat: 'out' } })
     const env = await loginEnv()
     if (!mine()) return
@@ -451,7 +460,7 @@ export class Manager {
     while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
     if (!mine()) return
     l.checked = files
-    if (ok) return s.level!.up || !this.settings.look || l.looked === this.asked(s).length ? finish() : this.look(id, l, me, mine, finish)
+    if (ok) return s.level!.up || !this.settings.look || (!l.due && l.looked === this.asked(s).length) ? finish() : this.look(id, l, me, mine, finish)
     if (inconclusive(r)) { this.note(id, `The check "${command}" could not finish, so nothing tested this work.`); return finish() }
     if (s.level!.up) { this.note(id, `The check "${command}" still fails with the stronger setting. If it failed before this session too, change or clear the check command for this folder, because each failure costs a second pass.`); return finish() }
     await this.up(id, failed(command, out), 'The check failed')
@@ -460,12 +469,13 @@ export class Manager {
   /** The person's own model looks at the changes once, in a short conversation of its own. Tests miss what nobody wrote a test for. */
   private async look(id: string, l: Live, me: NonNullable<Live['check']>, mine: () => boolean, finish: () => void) {
     const s = this.state(id), program = this.agents.find((a) => a.kind === s.agent)?.path
+    l.due = !!program
     if (!program) return finish()
     const files = await this.changes(id), { o } = await this.options(s, program)
     while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
     if (!mine()) return
     // Nothing changed, so there is nothing to look at.
-    if (!files.length) return finish()
+    if (!files.length) { l.due = false; return finish() }
     l.runs.push(o.env.VAIN_RUN!)
     const agent = `look-${Date.now()}`, asked = this.asked(s)
     this.emit(id, { type: 'agent', id: agent, name: 'Second look', parent: 'main' })
@@ -481,6 +491,7 @@ export class Manager {
     over(answer === undefined ? 'stopped' : 'done', answer === undefined ? 'Gave no answer' : wrong ? 'Found something' : 'Found nothing wrong')
     while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
     if (!mine()) return
+    l.due = false
     if (answer === undefined) this.note(id, 'The second look gave no answer, so only the tests checked this work.')
     if (!wrong) return finish()
     // Reading is the cheap part for the dearer model. Checking and fixing stays with the cheaper one, and the tests run again.
@@ -626,6 +637,7 @@ export class Manager {
       else await l.run?.stopAgent(agent)
       if (this.agent(id, agent).code !== 'stopped') this.emit(id, { type: 'agentState', agent, code: 'stopped', now: 'Stopped by you' })
       this.calm(id, agent)
+      if (!agent.startsWith('look-')) this.late(id, l, l.turn)
       return
     }
     if (a.code !== 'work' && a.code !== 'held' && a.code !== 'paused' && !l.run && !l.starting) return
