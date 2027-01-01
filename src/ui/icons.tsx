@@ -23,7 +23,7 @@ export const Branch = () => <Line size={13} d="M4.5 5.5v5M4.5 5.5a1.7 1.7 0 1 0 
 
 /**
  * Codex shows its maker's own icon, unchanged, because OpenAI's rules allow that to name its product and forbid a lookalike.
- * Claude Code and Antigravity show vain's own signs, because Anthropic's logos and Google's product icons need written
+ * Claude and Antigravity show vain's own signs, because Anthropic's logos and Google's product icons need written
  * permission: rays, and a ball that floats above the ground.
  */
 const SIGN = { claude: 'M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11', antigravity: 'M8 1.8a3.6 3.6 0 1 0 0 7.2a3.6 3.6 0 0 0 0-7.2zM5.8 11.6h4.4M3 14.2h10' }

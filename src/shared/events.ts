@@ -5,7 +5,7 @@ export const SCHEMA = 1
 export const AGENTS = ['claude', 'codex', 'antigravity'] as const
 export type AgentKind = (typeof AGENTS)[number]
 /** The names people know the programs by. */
-export const AGENT_NAME: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }
+export const AGENT_NAME: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 export type Approvals = 'ask' | 'sandbox'
 export type Cat = 'files' | 'out' | 'chat'
 export type AgentCode = 'work' | 'held' | 'paused' | 'done' | 'stopped' | 'failed'

@@ -1,5 +1,4 @@
-import { spawn } from 'node:child_process'
-import type { AgentInfo, Limits } from '../shared/protocol.ts'
+import { type AgentInfo, type Limits, UserError } from '../shared/protocol.ts'
 import { oneLine } from '../shared/format.ts'
 import type { Choice } from '../shared/picker.ts'
 import { limits } from './agents/codex.ts'
@@ -15,15 +14,10 @@ async function codex<T>(program: string, env: Env, cwd: string, settings: string
   try { await r.hello(); return await f(r) } finally { if (r.child.pid && r.child.exitCode === null) await endTree(r.child.pid) }
 }
 
-/** Asks each program about its own sign-in. Vain never opens the files where the sign-in is kept. */
+/** Asks Codex or Antigravity about its own sign-in. Vain never opens the files where the sign-in is kept. Claude has none here: it needs an API key. */
 export async function account(a: AgentInfo, env: Env, cwd: string): Promise<{ signedIn?: boolean; account?: string; limits?: Limits }> {
-  if (!a.found || !a.path) return {}
+  if (a.kind === 'claude' || !a.found || !a.path) return {}
   try {
-    if (a.kind === 'claude') {
-      const d = direct(a.path, env), r = await run(d.cmd, [...d.args, 'auth', 'status', '--json'], { env, timeout: 20_000 })
-      const v = JSON.parse(r.out)
-      return { signedIn: v.loggedIn === true, account: v.loggedIn ? ({ claude_ai: 'Claude plan', 'claude.ai': 'Claude plan', console: 'Anthropic Console', api_key: 'API key' } as Record<string, string>)[v.authMethod] ?? v.subscriptionType ?? 'Signed in' : undefined }
-    }
     if (a.kind === 'antigravity') {
       const d = direct(a.path, env), r = await run(d.cmd, [...d.args, 'login', '--status'], { env, timeout: 20_000 })
       return r.code === 0 ? { signedIn: true, account: 'Antigravity account' } : /not signed in/i.test(`${r.out}${r.err}`) ? { signedIn: false } : {}
@@ -68,14 +62,8 @@ export async function codexCatalog(program: string, env: Env, root: string, trus
   })
 }
 
-/** Starts the program's own sign-in. Resolves with an address to open, if the program gives one. */
+/** Starts the sign-in of Codex or Antigravity. Resolves with an address to open, if the program gives one. */
 export async function login(a: AgentInfo, env: Env, cwd: string, done: () => void): Promise<{ url?: string }> {
-  if (a.kind === 'claude') {
-    const d = direct(a.path!, env), p = spawn(d.cmd, [...d.args, 'auth', 'login', '--claudeai'], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-    p.on('error', done); p.on('close', done)
-    setTimeout(() => { if (p.exitCode === null && p.pid) void endTree(p.pid) }, 600_000).unref()
-    return {} // Claude Code opens the browser itself.
-  }
   if (a.kind === 'antigravity') {
     // It opens the browser itself, and answers once the person is done there.
     const r = new Acp(a.path!, env, cwd, [], { note() {}, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() }), close = () => { if (r.child.pid) void endTree(r.child.pid) }
@@ -83,6 +71,7 @@ export async function login(a: AgentInfo, env: Env, cwd: string, done: () => voi
     r.call('authenticate', { methodId: 'oauth-personal' }, 600_000).then(close, close)
     return {}
   }
+  if (a.kind !== 'codex') throw new UserError('Claude needs an API key in vain. Add one in Settings.')
   let finish = () => {}
   const r = new Rpc(a.path!, env, cwd, [], { note: (m) => { if (m === 'account/login/completed') finish() }, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() })
   finish = () => { if (r.child.pid) void endTree(r.child.pid) }

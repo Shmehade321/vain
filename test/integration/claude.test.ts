@@ -138,6 +138,13 @@ describe('real Claude Code', () => {
     expect(lastText(api.reqs.at(-1))).toContain('left this skill out'); expect(JSON.stringify(api.reqs)).not.toContain('BODY-two')
   })
 
+  it('starts nothing on a plan, and goes on once there is a key', async () => {
+    delete process.env.ANTHROPIC_API_KEY; process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-plan'; await loginEnv(true)
+    const id = await begin(() => ({ text: 'done' })); await until(() => main(id).stop, 'the stop')
+    expect(main(id).stop).toMatchObject({ cause: 'signedout', head: 'Claude needs an API key', actions: ['settings', 'resume'] }); expect(api.reqs).toHaveLength(0)
+    m.keys.claude = 'sk-local-test-0002'; await m.resolve(id, 'main', 'resume'); await finished(id)
+    expect(main(id).items.at(-1)!.text).toBe('done')
+  })
   it('keeps the API key off the disk', async () => {
     const key = 'sk-ant-SECRETSECRET01'; m.keys.claude = key; m.settings.auth.claude = 'key'
     const id = await begin((b) => results(b) ? { text: `the key is ${key}` } : { tools: [sh('echo $ANTHROPIC_API_KEY')] }, { approvals: 'ask' }); const stop = approve(id); await finished(id); stop()

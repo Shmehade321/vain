@@ -6,7 +6,7 @@ Run several coding agents at once, see what each one is doing, and find out why 
 
 ![A session with four subagents. One is held because the same command failed three times.](docs/images/session.png)
 
-Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [Google Antigravity](https://antigravity.google) you already have. It uses your own plan or API key, on your own computer. It is not made or endorsed by Anthropic, OpenAI or Google.
+Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [Google Antigravity](https://antigravity.google) you already have. It runs on your own computer, with your own Claude API key, and your own plan or API key for Codex and Antigravity. It is not made or endorsed by Anthropic, OpenAI or Google.
 
 > **This is a preview.** The token savings are built but not benchmarked, so vain makes no claim about how much they save. See [Benchmark](#benchmark).
 
@@ -41,7 +41,9 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Your account and your data
 
-- You sign in through the agent's own page. Vain never reads the login they save. It does read your tool server lists from their settings, and shows them with keys hidden.
+- **Claude needs an API key** from the [Claude Console](https://platform.claude.com/settings/keys), or a cloud provider set up in your environment. [Anthropic does not let other apps](https://code.claude.com/docs/en/legal-and-compliance) use a Claude plan without its approval. Max, Ultra and Team plans include [monthly API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) that can pay for the key.
+- For Codex and Antigravity you sign in through the agent's own page, or use an API key. Vain never reads the login an agent saves. It does read your tool server lists from their settings, and shows them with keys hidden.
+- The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm and checks that it is the exact release vain was tested with. After that it is not downloaded again until vain needs a newer one.
 - API keys are encrypted with your system's credential store and given only to the agent that uses them. **An agent can run commands, and those commands can read its key.** This is also true when you use the agent without vain.
 - Nothing is sent to the makers of vain. There is no usage tracking, and vain opens no network port.
 - Sessions are stored on your computer in the folder below. They contain what agents read and wrote. Archiving a session deletes them.
@@ -68,7 +70,7 @@ macOS and Windows are the targets. Linux is used for development.
 
 ```sh
 pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop        # shows the plan
-pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop --yes  # uses your plan or key
+pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop --yes  # uses your key or plan
 ```
 
 Thirty tasks show a large drop in quality, not a small one.
@@ -78,6 +80,6 @@ Thirty tasks show a large drop in quality, not a small one.
 - [Design](docs/design.md): how it works and why
 - [Contributing](CONTRIBUTING.md)
 
-Vain is under the [MIT license](LICENSE). The Claude Agent SDK it includes is under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance).
+Vain is under the [MIT license](LICENSE). The Claude Agent SDK is not part of vain. Vain downloads it from Anthropic's npm package, and it is under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance).
 
 Vain is an independent project. OpenAI, Anthropic and Google do not make, sponsor or endorse it. Codex and its icon belong to OpenAI, Claude Code belongs to Anthropic, and Antigravity belongs to Google. The icon in `assets/agents/` only names the product it stands for, is shown unchanged, and is not covered by vain's license.

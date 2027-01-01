@@ -31,7 +31,7 @@ test('a session from the task to the commit', async () => {
   await p.getByRole('button', { name: 'Use light theme' }).click(); await shot('3-held-light'); await p.getByRole('button', { name: 'Use dark theme' }).click()
   await p.getByRole('button', { name: 'Redirect' }).click(); await expect(p.locator('#reply')).toBeFocused(); await p.locator('#reply').fill('Stop raising the wait. Check what the pay button is called now, then fix that.'); await p.keyboard.press('Enter')
   await expect(p.getByText('All 12 checkout tests pass.')).toBeVisible({ timeout: 20_000 }); await expect(card).toHaveCount(0)
-  await expect(p.locator('header .tag')).toHaveText('Claude Code'); await expect(p.locator('.session .tag')).toHaveText('Claude Code'); await expect(p.locator('.say .from').first()).toBeVisible()
+  await expect(p.locator('header .tag')).toHaveText('Claude'); await expect(p.locator('.session .tag')).toHaveText('Claude'); await expect(p.locator('.say .from').first()).toBeVisible()
   await p.locator('.step', { hasText: '12 passed' }).getByRole('button').first().click(); await p.getByRole('button', { name: 'Complete output' }).click(); await expect(p.getByLabel('Step output')).toContainText('GET /api/items/350 '); await shot('4-redirected')
   await tab('Context'); await expect(p.getByText(/Trimming kept about/)).toBeVisible(); await clean(p); await shot('5-context')
   await tab('Changes'); await expect(p.getByText("+export const button = '#pay-now'")).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled(); await both(p)
@@ -86,7 +86,7 @@ test('the service dies in the middle of a turn', async () => {
 test('a repository that brings its own settings, and files left out of a commit', async () => {
   const hook = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node -e 1' }] }] }, env: { X: '1' } })
   r = await rig('trust', (b) => (results(b) ? { text: 'Done.' } : { tools: [{ name: 'Write', input: { file_path: path.join(newest(r.w), 'server.pem'), content: 'KEY' } }] }), (w) => { fs.mkdirSync(path.join(w.repo, '.claude')); fs.writeFileSync(path.join(w.repo, '.claude/settings.json'), hook); w.git('add', '-A'); w.git('commit', '-qm', 'settings') }); await size(1440, 900); const p = r.page
-  await expect(p.getByText('This repository brings its own Claude Code settings')).toBeVisible(); await expect(p.getByLabel(/Allow them/)).not.toBeChecked(); await both(p); await shot('11-repository-settings')
+  await expect(p.getByText('This repository brings its own Claude settings')).toBeVisible(); await expect(p.getByLabel(/Allow them/)).not.toBeChecked(); await both(p); await shot('11-repository-settings')
   await p.getByLabel(/Allow them/).check(); fs.writeFileSync(path.join(r.w.repo, '.claude/settings.json'), hook.replace('node -e 1', 'node -e 2')); await begin('Make a key')
   await expect(p.getByText(/changed since you looked/)).toBeVisible(); await expect(p.getByLabel(/Allow them/)).not.toBeChecked(); await expect(p.getByRole('button', { name: 'Start session' })).toBeEnabled(); await p.getByRole('button', { name: 'Start session' }).click()
   await expect(p.getByText('Done.')).toBeVisible(); await tab('Changes'); await expect(p.getByText('Left out of the commit')).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled()

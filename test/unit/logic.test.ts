@@ -41,7 +41,7 @@ describe('causes', () => {
     [{ stderr: 'connect ECONNREFUSED 1.1.1.1:443' }, 'network'],
     [{ code: 1, stderr: 'Something odd' }, 'exited'],
     [{}, 'unknown'],
-  ])('%j is %s', (x, cause) => { const s = e(x); expect(s.cause).toBe(cause); expect(s.actions.length).toBeGreaterThan(0); expect(s.head).toContain('Claude Code') })
+  ])('%j is %s', (x, cause) => { const s = e(x); expect(s.cause).toBe(cause); expect(s.actions.length).toBeGreaterThan(0); expect(s.head).toContain('Claude') })
   test('admits when it does not know', () => { expect(e({}).text).toContain('cannot say why') })
   test('a reported reason beats words in the message', () => { expect(e({ reported: { kind: 'invalid_request', message: 'bad quota field' }, code: 1 }).cause).toBe('exited') })
 })

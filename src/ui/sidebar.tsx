@@ -29,7 +29,7 @@ export function Sidebar({ now }: { now: number }) {
       })}
       {!list.length && <p class="hint">{q ? 'No session matches that filter.' : 'Your sessions will be listed here.'}</p>}
     </div>
-    <div class="accounts">{app.agents.map((a) => { const l = app.limits.find((x) => x.agent === a.kind); return <div key={a.kind}><AgentTag k={a.kind} /><span>{!a.found ? 'Not found' : app.settings.auth[a.kind] === 'key' ? (a.hasKey ? 'API key' : 'Needs a key') : a.signedIn === undefined ? 'Checking' : a.signedIn ? (l?.percent !== undefined ? `${100 - l.percent}% left${l.resets ? `, resets ${new Date(l.resets).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}` : a.account) : a.envKey ? 'Key in environment' : 'Not signed in'}</span></div> })}
+    <div class="accounts">{app.agents.map((a) => { const l = app.limits.find((x) => x.agent === a.kind); return <div key={a.kind}><AgentTag k={a.kind} /><span>{!a.found ? 'Not found' : app.settings.auth[a.kind] === 'key' ? (a.hasKey ? 'API key' : a.kind === 'claude' && a.envKey ? 'Key in environment' : 'Needs a key') : a.signedIn === undefined ? 'Checking' : a.signedIn ? (l?.percent !== undefined ? `${100 - l.percent}% left${l.resets ? `, resets ${new Date(l.resets).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}` : a.account) : a.envKey ? 'Key in environment' : 'Not signed in'}</span></div> })}
       <Button onClick={() => set({ view: { at: 'settings' } })} aria-current={app.view.at === 'settings' ? 'page' : undefined}>Settings</Button></div>
   </nav>
 }

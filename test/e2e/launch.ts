@@ -13,7 +13,7 @@ export async function rig(name: string, script: Script, prepare: (w: World) => v
   fs.writeFileSync(path.join(w.data, 'settings.json'), JSON.stringify({ recents: [w.repo] }))
   const open = async (r: Rig) => {
     const t = Date.now()
-    r.app = await _electron.launch({ args: ['.', '--no-sandbox', '--force-device-scale-factor=2'], env: { ...env(w, { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' }), DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '', ...more } })
+    r.app = await _electron.launch({ args: ['.', '--no-sandbox', '--force-device-scale-factor=2'], env: { ...env(w, { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' }), VAIN_AGENT_SDK: path.resolve('node_modules/@anthropic-ai/claude-agent-sdk'), DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '', ...more } })
     r.page = await r.app.firstWindow()
     r.page.on('pageerror', (e) => r.errors.push(String(e))); r.page.on('console', (m) => { if (m.type() === 'error') r.errors.push(m.text()) })
     await r.page.getByRole('navigation', { name: 'Sessions' }).waitFor({ timeout: 30_000 }); r.started = Date.now() - t

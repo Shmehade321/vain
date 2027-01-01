@@ -32,8 +32,8 @@ test('a question needs the person until it is answered', () => {
   expect(g(play(ask))).toBe('needs'); expect(g(play(ask, { type: 'answered', id: 'q', answer: 'allow' }))).toBe('working')
 })
 test('a crash of the main agent keeps its reason', () => {
-  const s = play({ type: 'stop', agent: 'main', stop: { ...loop, cause: 'memory', head: 'Claude Code ran out of memory' } })
-  expect(sessionCode(s)).toBe('failed'); expect(alive(s)).toBe(false); expect(statusLine(s)).toBe('Claude Code ran out of memory')
+  const s = play({ type: 'stop', agent: 'main', stop: { ...loop, cause: 'memory', head: 'Claude ran out of memory' } })
+  expect(sessionCode(s)).toBe('failed'); expect(alive(s)).toBe(false); expect(statusLine(s)).toBe('Claude ran out of memory')
 })
 test('updates for unknown steps and agents are ignored', () => {
   const s = play({ type: 'itemDone', agent: 'main', id: 'nope', patch: { ok: true } }, { type: 'now', agent: 'ghost', now: 'x' })
