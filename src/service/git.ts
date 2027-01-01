@@ -161,7 +161,9 @@ export async function commit(dir: string, message: string, include: string[] = [
   const { add, skip } = await untracked(dir), drop = out.filter((f) => !include.includes(f))
   await git(dir, ['add', '-u'])
   await addAll(dir, [...add, ...skip.filter((f) => include.includes(f))])
-  // The agent may have staged a file the person was not shown.
+  // The agent may have staged a file the person was not shown. One that Git ignores is on no list at all.
+  const fresh = await git(dir, ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=A', '-z', 'HEAD'])
+  if (fresh) drop.push(...(await git(dir, ['check-ignore', '--no-index', '--stdin', '-z'], { input: fresh, ok: [1] })).split('\0').filter((f) => f && !include.includes(f) && !drop.includes(f)))
   if (drop.length) await git(dir, ['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], { env: { GIT_LITERAL_PATHSPECS: '1' }, input: drop.join('\0') })
   try { await git(dir, ['commit', '-m', message], { env: { GIT_EDITOR: 'true', SSH_ASKPASS_REQUIRE: 'never', GPG_TTY: '' }, timeout: 120_000 }) }
   catch (e) {
