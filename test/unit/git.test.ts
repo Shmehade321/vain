@@ -98,6 +98,10 @@ test('a commit holds what was shown, and a left-out file only when it was chosen
   await start(); put('c.txt', 'c'); put('.env', 'TOKEN=1'); put('id.pem', 'k'); g(dir, 'add', '-f', '.env')
   await commit(dir, 'one', ['id.pem'], ['.env', 'id.pem']); expect(g(dir, 'show', '--name-only', '--format=').trim().split('\n')).toEqual(['c.txt', 'id.pem'])
 })
+test('a file Git ignores stays out of the commit when the agent staged it anyway', async () => {
+  await start(); put('.gitignore', '*.local\n'); put('c.txt', 'c'); put('key é.local', 'TOKEN=1'); g(dir, 'add', '-f', 'key é.local')
+  await commit(dir, 'one'); expect(g(dir, 'show', '--name-only', '--format=').trim().split('\n')).toEqual(['.gitignore', 'c.txt']); expect(get('key é.local')).toBe('TOKEN=1')
+})
 test('a left-out file is like any other once it is committed', async () => {
   const s = await start(); put('id.pem', 'k'); expect((await s.take('x'))!.skipped).toEqual(['id.pem']); await commit(dir, 'one', ['id.pem']); expect(await s.take('y')).toMatchObject({ files: 1, skipped: [] })
 })

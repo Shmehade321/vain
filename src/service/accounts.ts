@@ -37,11 +37,28 @@ export async function account(a: AgentInfo, env: Env, cwd: string): Promise<{ si
   } catch { return {} }
 }
 
+/** Codex leaves servers that come with plugins out of its settings, so each plugin is asked. A slow one is not waited for. */
+async function pluginServers(r: Rpc, root: string): Promise<{ plugin: string; name: string }[]> {
+  const found: { plugin: string; name: string }[] = []
+  const look = async () => {
+    const all = (await r.call('plugin/installed', { cwds: [root] }, 10_000)).marketplaces as { name: string; path: string | null; plugins: { id: string; name: string; installed: boolean; enabled: boolean }[] }[]
+    await Promise.all(all.flatMap((m) => m.plugins.filter((p) => p.installed && p.enabled).map(async (p) => {
+      const d = await r.call('plugin/read', { ...(m.path ? { marketplacePath: m.path } : { remoteMarketplaceName: m.name }), pluginName: p.name }, 10_000)
+      for (const name of d.plugin.mcpServers as string[]) found.push({ plugin: p.id, name })
+    }).map((x) => x.catch(() => {}))))
+  }
+  let late: NodeJS.Timeout | undefined
+  await Promise.race([look().catch(() => {}), new Promise((k) => { late = setTimeout(k, 10_000) })])
+  clearTimeout(late)
+  return found.sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export async function codexCatalog(program: string, env: Env, root: string, trusted: boolean): Promise<{ kit: Choice[]; servers: Record<string, unknown> }> {
   return codex(program, env, root, [trust(trusted, root)], async (r) => {
-    const [s, c] = await Promise.all([r.call('skills/list', { cwds: [root] }), r.call('config/read', { cwd: root })])
+    const [s, c, extra] = await Promise.all([r.call('skills/list', { cwds: [root] }), r.call('config/read', { cwd: root }), pluginServers(r, root)])
     const kit: Choice[] = [], servers: Record<string, unknown> = {}
     for (const [name, d] of Object.entries((c.config?.mcp_servers ?? {}) as Record<string, any>)) if (d?.enabled !== false) kit.push({ id: `mcp:${name}`, kind: 'mcp', name, desc: hide(oneLine(d.command ? [d.command, ...(d.args ?? [])].join(' ') : String(d.url ?? ''), 200)) })
+    for (const x of extra) if (!c.config?.mcp_servers?.[x.name]) kit.push({ id: `mcp:${x.plugin}/${x.name}`, kind: 'mcp', name: x.name, desc: `From the plugin ${x.plugin.split('@')[0]}` })
     for (const k of (s.data?.[0]?.skills ?? []) as any[]) if (k.enabled) {
       const id = `skill:${k.name}`
       servers[id] = k.path
