@@ -104,6 +104,11 @@ describe('real Antigravity', () => {
     expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false); expect(main(id).items.at(-1)!.text).toBe('using rg'); expect(main(id).items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false, refused: true })
   })
 
+  it('does not call a question refused that Pause closed', async () => {
+    const id = await begin((b) => (has(b, 'Continue where') ? { text: 'went on' } : { tools: [shell(js('1'))] })); await ask(id); m.pause(id); await nap(500)
+    const step = main(id).items.find((i) => i.verb === 'Ran')!; expect(step.ok).toBe(false); expect(step.refused).toBeUndefined(); m.unpause(id); await finished(id); expect(main(id).items.at(-1)!.text).toBe('went on')
+  })
+
   it('remembers an exact command for the session, and no other', async () => {
     const a = js("console.log(1)"), b2 = js("console.log(2)"), id = await begin((b) => [{ tools: [shell(a)] }, { tools: [shell(a)] }, { tools: [shell(b2)] }][got(b)] ?? { text: 'ok' })
     m.answer(id, (await ask(id)).id, 'always'); await until(() => s(id).asks[0]?.body === b2, 'the other question'); m.answer(id, s(id).asks[0]!.id, 'deny'); await finished(id)
@@ -170,6 +175,7 @@ describe('real Antigravity', () => {
   it('leaves nothing running after Stop', async () => {
     const id = await begin(() => ({ tools: [shell('node -e "setTimeout(()=>{},98765)"')] })); const off = approve(id)
     await until(() => main(id).items.some((i) => i.verb === 'Ran') && !s(id).asks.length, 'the command'); await nap(1000); const pid = (m as any).live.get(id).pid; await m.stopAgent(id, 'main'); off()
-    const left = await all(); expect(left.filter((p) => p.pid === pid || p.args.includes('98765'))).toEqual([])
+    // One that has ended, but that Node has not cleared away yet, does not count.
+    const left = (await all()).filter((p) => !p.args.includes('<defunct>')); expect(left.filter((p) => p.pid === pid || p.args.includes('98765'))).toEqual([])
   })
 })

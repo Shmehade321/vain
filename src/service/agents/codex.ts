@@ -6,7 +6,7 @@ import { beforeDiff, git, hashFile } from '../git.ts'
 import { inside, own } from '../paths.ts'
 import { endTree } from '../procs.ts'
 import { Rpc, trust } from './rpc.ts'
-import type { Host, Run, RunOptions, Step } from './types.ts'
+import type { Answer, Host, Run, RunOptions, Step } from './types.ts'
 
 /** Codex reports commands wrapped in a shell call. People want to see what they would type. */
 export function unwrap(c: string): string {
@@ -27,6 +27,7 @@ const text = (t: string) => [{ type: 'text', text: t, text_elements: [] }]
 export function startCodex(o: RunOptions, host: Host): Run {
   let main = '', stopping = false, ended = false
   const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
+  const refused = new Set<string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
   const agentOf = (thread: string) => (thread === main ? 'main' : thread)
   const threadOf = (agent: string) => (agent === 'main' ? main : agent)
@@ -133,7 +134,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
-    if (i.status === 'declined') { host.itemDone(agent, i.id, { ok: false, refused: true }); return }
+    if (i.status === 'declined') { host.itemDone(agent, i.id, refused.delete(i.id) ? { ok: false, refused: true } : { ok: false, res: 'Stopped before it ran' }); return }
     if (i.type === 'fileChange' && i.status === 'completed') for (const c of i.changes) {
       const file = path.relative(o.dir, path.resolve(o.dir, c.path))
       if (file.startsWith('..')) continue
@@ -154,9 +155,11 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
 
   /** Codex takes no words with a refusal, so they go into the same turn, ahead of it. */
-  async function decide(agent: string, a: { allow: boolean; always?: boolean; text?: string }) {
+  async function decide(agent: string, a: Answer, item: string) {
     if (a.allow) return { decision: a.always ? 'acceptForSession' : 'accept' }
-    if (a.text?.trim() && !stopping && !held.has(agent)) await begin(agent, `I refused that step. ${a.text.trim()}`).catch(() => {})
+    if (!a.person) return { decision: 'decline' }
+    refused.add(item)
+    if (a.text?.trim()) await begin(agent, `I refused that step. ${a.text.trim()}`).catch(() => {})
     return { decision: 'decline' }
   }
 
@@ -171,14 +174,14 @@ export function startCodex(o: RunOptions, host: Host): Run {
         extra ? `Wants more access: ${reveal(oneLine(JSON.stringify(extra), 600))}` : '', p.reason ?? '',
       ].filter(Boolean).join(' ')
       const a = await host.ask({ agent, kind: 'command', title: away ? 'Run this command outside the session folder?' : net && !p.command ? 'Allow this network access?' : 'Run this command?', body: reveal(unwrap(p.command ?? '')) || reason, reason: reason || undefined, risky: away || !!extra, canAlways: !away && !extra && (!p.availableDecisions || p.availableDecisions.includes('acceptForSession')) })
-      return decide(agent, a)
+      return decide(agent, a, p.itemId)
     }
     if (m === 'item/fileChange/requestApproval') {
       const list = files.get(p.itemId) ?? []
       if (list.length && !p.grantRoot && list.every((c) => own(o.dir, c.path) && (!c.kind.move_path || own(o.dir, c.kind.move_path)))) return { decision: 'accept' }
       const out = !list.length || p.grantRoot || list.some((c) => !inside(o.dir, c.path) || (c.kind.move_path && !inside(o.dir, c.kind.move_path)))
       const a = await host.ask({ agent, kind: 'tool', title: out ? 'Change files outside the session folder?' : 'Change settings that programs obey?', body: list.map((c) => reveal(c.kind.move_path ? `${c.path}\nmoved to ${c.kind.move_path}` : c.path)).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
-      return decide(agent, a)
+      return decide(agent, a, p.itemId)
     }
     if (m === 'item/tool/requestUserInput') {
       const questions = p.questions.map((q: any): Question => ({ question: q.question, header: q.header, options: (q.options ?? []).map((x: any) => ({ label: x.label, description: x.description })) }))

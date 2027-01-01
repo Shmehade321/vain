@@ -280,8 +280,8 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       tool({ ...t, status: 'pending' })
       const agent = agentOf(str(t.toolCallId)), yes = await allowed(agent, t)
       const option = (p.options ?? []).find((x: any) => (yes ? x.kind === 'allow_once' : /^reject/.test(x.kind)))
-      if (!silent(agent) && agent === 'main') refusal = !yes
-      if (!yes && !silent(agent)) refused.add(str(t.toolCallId))
+      if (!silent(agent) && agent === 'main') refusal = yes === false
+      if (yes === false && !silent(agent)) refused.add(str(t.toolCallId))
       return { outcome: option && !(held.has('main') || stopping) ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
     }
     if (m === 'elicitation/create') {
@@ -300,11 +300,12 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   }
   const unsupported = (agent: string, m: string) => host.item(agent, { id: `declined-${Date.now()}`, kind: 'note', text: `Vain declined a request it does not support (${m}). Antigravity was told and can go on.`, cat: 'chat', end: Date.now() })
 
-  async function allowed(agent: string, t: any): Promise<boolean> {
+  /** Undefined when nobody said no, but the question is closed all the same. */
+  async function allowed(agent: string, t: any): Promise<boolean | undefined> {
     const i = (t.rawInput ?? {}) as Input, name = str(t.name), id = str(t.toolCallId)
     // A subagent cannot be held from outside, but it can wait for its answer.
     await gate(agent)
-    if (silent(agent)) return false
+    if (silent(agent)) return undefined
     // Antigravity takes no words with a refusal, so they follow it. An agent that is being stopped needs none.
     const say = async (text?: string) => { await new Promise(setImmediate); if (text && !silent(agent)) prompt(agent === 'main' ? text : `About your subagent "${subs.get(agent)?.name}": ${text} Pass this on with send_message.`) }
     if (t.kind === 'edit') {
@@ -313,7 +314,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       const free = own(o.dir, file) || v.allow || always.has(`edit ${file}`)
       if (!free) {
         const a = await host.ask({ agent, kind: 'tool', title: inside(o.dir, file) ? 'Change settings that programs obey?' : 'Change files outside the session folder?', body: reveal(file), canAlways: true })
-        if (!a.allow) { await say(a.text?.trim() && `I refused that change. ${a.text.trim()}`); return false }
+        if (!a.allow) { if (!a.person) return undefined; await say(a.text?.trim() && `I refused that change. ${a.text.trim()}`); return false }
         if (a.always) always.add(`edit ${file}`)
       }
       if (inside(o.dir, file)) before.set(id, await hashFile(o.dir, file))
@@ -323,7 +324,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     // Antigravity offers only a single yes, so vain remembers the exact command.
     if (always.has(key)) return true
     const a = await host.ask({ agent, kind: command ? 'command' : 'tool', title: command ? 'Run this command?' : `Allow "${d.verb} ${oneLine(reveal(d.text), 80)}"?`, body: reveal(command ? str(i.CommandLine) : JSON.stringify(i, null, 2)), reason: reveal(oneLine(str(i.toolSummary))) || undefined, canAlways: true })
-    if (!a.allow) { await say(a.text?.trim() && `I refused that step. ${a.text.trim()}`); return false }
+    if (!a.allow) { if (!a.person) return undefined; await say(a.text?.trim() && `I refused that step. ${a.text.trim()}`); return false }
     if (a.always) always.add(key)
     return !silent(agent)
   }

@@ -15,7 +15,8 @@ export interface Step {
   key: string
 }
 export interface Outcome { ok: boolean; output: string; /** What the agent received, when it differs. */ sent: string }
-export type Answer = { allow: boolean; always?: boolean; text?: string; answers?: Record<string, string> }
+/** `person` is false when vain closed the question itself, such as for a pause. */
+export type Answer = { allow: boolean; person?: boolean; always?: boolean; text?: string; answers?: Record<string, string> }
 export interface Bg { id: string; command: string; log?: string; state: 'running' | 'exited'; ok?: boolean }
 
 /** What an agent program tells vain. Implemented once, by the manager. */
@@ -61,6 +62,8 @@ export interface RunOptions {
   approvals: Approvals
   kit: KitItem[]
   servers: Record<string, unknown>
+  /** Skills the program has that are not in `kit`, when they are known. They stay. */
+  others?: string[]
   resume?: string
   /** Whether the repository's own hooks, servers and settings may run. */
   trust: boolean

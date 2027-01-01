@@ -49,7 +49,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       # Run also after an earlier failure, so one run shows everything that is wrong.
-      - run: pnpm test:agents --testTimeout 90000
+      - run: pnpm test:agents --testTimeout 90000 --reporter=verbose
         if: ${{ !cancelled() }}
       - name: Click through the app
         if: runner.os == 'Linux'

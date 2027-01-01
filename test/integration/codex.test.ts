@@ -52,6 +52,11 @@ describe('real Codex', () => {
     m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false)
   })
 
+  it('does not call a step refused when the question went away by a pause', async () => {
+    const id = await begin((b) => (outs(b) ? { text: 'ok' } : { tools: [run('touch asked')] })); await until(() => s(id).asks[0], 'the question')
+    m.pause(id); const i = await until(() => main(id).items.find((x) => x.verb === 'Ran' && x.end), 'the step to end'); expect(i.ok).toBe(false); expect(i.refused).toBeUndefined()
+  })
+
   it('undoes only what is not committed, and can commit work that takes back a commit', async () => {
     const id = await begin((b) => (outs(b) ? { text: 'done' } : { tools: [patch('*** Add File: new.js\n+hi')] })); const stop = approve(id); await finished(id); stop()
     await m.commit(id, 'add new.js'); await expect(m.resolve(id, 'main', 'undo')).rejects.toThrow('since the last commit'); expect(fs.existsSync(path.join(s(id).dir, 'new.js'))).toBe(true)
@@ -69,7 +74,7 @@ describe('real Codex', () => {
   it('lets go of an agent that only keeps its tool servers', async () => {
     fs.appendFileSync(path.join(w.home, '.codex/config.toml'), '[mcp_servers.unlisted]\ncommand = "sh"\nargs = ["-c", "cat; true"]\n')
     const id = await begin(() => ({ text: 'ok', wait: 3000 })); await finished(id)
-    const p = await until(() => m.procs().find((x) => x.state === 'running'), 'the server on the list'); expect(p.kind).toBe('server'); expect(m.busy()).toBe(false)
+    const p = await until(() => m.procs().find((x) => x.state === 'running'), 'the server on the list'); expect(p.kind).toBe('helper'); expect(m.busy()).toBe(false)
   })
 
   it('holds a loop, then continues with the words of the person', async () => {

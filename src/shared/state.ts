@@ -37,6 +37,9 @@ const NOW: Record<string, string> = { Ran: 'Running', Read: 'Reading', Edited: '
 const doing = (i: { verb?: string; text: string }) => `${i.verb?.startsWith('Used ') ? `Using ${i.verb.slice(5)}` : (NOW[i.verb ?? ''] ?? i.verb)} ${i.text}`
 const live = (c: AgentCode) => c === 'work' || c === 'held' || c === 'paused'
 
+/** A stopped agent cannot go on, so of its card only the undo is left. */
+const leftOver = (a: AgentState): Stop | undefined => (a.stop?.actions.includes('undo') && a.edits.length ? { ...a.stop, head: 'Stopped', text: 'You can still undo the files it changed.', proof: [], actions: ['undo'] } : undefined)
+
 export function reduce(s: SessionState | undefined, e: VainEvent): SessionState {
   if (e.type === 'created') {
     const { type: _t, seq, t, schema: _s, ...rest } = e
@@ -51,7 +54,7 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
       else next.agents = [...s.agents, { id: e.id, name: e.name, parent: e.parent, from: e.t, code: 'work', now: 'Starting', items: [], edits: [], usage: NO_USAGE }]
       break
     case 'agentState':
-      agent(e.agent, (a) => ({ ...a, code: e.code, now: e.now ?? a.now, to: live(e.code) ? undefined : (a.to ?? e.t), stop: live(e.code) || e.code === 'done' ? (e.code === 'held' ? a.stop : undefined) : a.stop }))
+      agent(e.agent, (a) => ({ ...a, code: e.code, now: e.now ?? a.now, to: live(e.code) ? undefined : (a.to ?? e.t), stop: e.code === 'stopped' ? leftOver(a) : live(e.code) || e.code === 'done' ? (e.code === 'held' ? a.stop : undefined) : a.stop }))
       break
     case 'now': agent(e.agent, (a) => ({ ...a, now: e.now })); break
     case 'item': agent(e.agent, (a) => ({ ...a, items: [...a.items, { ...e.item, t: e.t }], now: e.item.kind === 'tool' ? doing(e.item) : a.now })); break
@@ -69,9 +72,9 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
     case 'kit': next.kit = e.kit; break
     case 'handover': next.handoverAt = e.at; next.native = undefined; break
     case 'edit': agent(e.agent, (a) => ({ ...a, edits: [...a.edits, e.edit] })); break
-    case 'undone': agent(e.agent, (a) => ({ ...a, edits: [] })); break
+    case 'undone': agent(e.agent, (a) => ({ ...a, edits: [], stop: a.code === 'stopped' ? undefined : a.stop })); break
     // Undo is for work that is not committed yet.
-    case 'committed': next.committed = e.commit; next.agents = s.agents.map((a) => (a.edits.length ? { ...a, edits: [] } : a)); break
+    case 'committed': next.committed = e.commit; next.agents = s.agents.map((a) => (a.edits.length ? { ...a, edits: [], stop: a.code === 'stopped' ? undefined : a.stop } : a)); break
     case 'archived': next.archived = true; break
   }
   return next

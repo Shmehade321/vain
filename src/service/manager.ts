@@ -8,7 +8,7 @@ import { type AgentInfo, type FileDiff, type Limits, type NewSession, type Proc,
 import { clean, DEFAULTS, type Settings } from '../shared/settings.ts'
 import { alive, sessionCode, type SessionState } from '../shared/state.ts'
 import { startAntigravity } from './agents/antigravity.ts'
-import { startClaude } from './agents/claude.ts'
+import { claudeSkills, startClaude } from './agents/claude.ts'
 import { startCodex } from './agents/codex.ts'
 import type { Answer, Host, Outcome, Run, RunOptions, Step } from './agents/types.ts'
 import { explain, type Ended } from './causes.ts'
@@ -144,7 +144,12 @@ export class Manager {
     if (have && Date.now() - have.at < 30_000) return have.value
     const value = (async () => {
       const env = await loginEnv()
-      if (agent === 'claude') return claudeCatalog(repo, env)
+      if (agent === 'claude') {
+        // Asked early, so that a start does not have to wait for it.
+        const c = this.agents.find((x) => x.kind === 'claude')
+        if (c?.found && c.path) void this.skills(c.path, env, repo)
+        return claudeCatalog(repo, env)
+      }
       // Antigravity loads everything it has. It gives other apps no way to choose.
       if (agent === 'antigravity') return { kit: [], servers: {} }
       const a = this.agents.find((x) => x.kind === 'codex')
@@ -154,6 +159,16 @@ export class Manager {
     value.catch(() => this.catalogs.delete(key))
     const c = await value
     return { servers: c.servers, kit: c.kit.map((k) => (k.tokens === undefined && this.costs[k.id.replace(/@.*/, '')] !== undefined ? { ...k, tokens: this.costs[k.id.replace(/@.*/, '')] } : k)) }
+  }
+
+  private known = new Map<string, { at: number; value: Promise<string[] | undefined> }>()
+  /** Every skill the person's Claude Code has, by its own word. Undefined when it does not say. */
+  private skills(program: string, env: Record<string, string>, repo: string) {
+    const trust = this.trusted('claude', repo), key = `${program}\n${repo}\n${trust}`, have = this.known.get(key)
+    if (have && Date.now() - have.at < 10 * 60_000) return have.value
+    const value = claudeSkills(program, env, trust ? repo : this.store.dir, trust).catch((e) => { console.error('reading the skills of Claude Code failed', e); this.known.delete(key); return undefined })
+    this.known.set(key, { at: Date.now(), value })
+    return value
   }
 
   /** True when nothing in the repository runs by itself, or when the person allowed exactly what is there now. */
@@ -249,12 +264,13 @@ export class Manager {
     const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined
     if (this.settings.auth[s.agent] === 'key' && !key) return this.fail(id, { cause: 'signedout', head: `${name} is waiting for its API key`, text: 'Vain keeps keys in the app, not in the background service. Add the key in Settings, then resume.', proof: [], actions: ['settings', 'resume'] })
     const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
+    const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(info.path, env, s.repo) : undefined
     if (!mine()) return
     // Paused while the settings were read: wait again before anything can use tokens.
     if (l.paused) return this.launch(id, l, turn, mine)
     const token = randomBytes(6).toString('hex')
     l.runs.push(token)
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     const gone = s.agent === 'claude' && found ? s.kit.filter((k) => k.kind === 'mcp' && k.on && !servers[k.id]) : []
     if (gone.length) {
       this.emit(id, { type: 'kit', kit: s.kit.map((k) => (gone.includes(k) ? { ...k, on: false, why: 'Not loaded: it was changed or removed since you turned it on' } : k)) })
@@ -559,7 +575,7 @@ export class Manager {
     const agent = this.state(id).asks.find((x) => x.id === ask)?.agent
     this.emit(id, { type: 'answered', id: ask, answer })
     if (answer === 'deny' && text?.trim() && agent) this.emit(id, { type: 'item', agent, item: { id: `u-${randomBytes(5).toString('hex')}`, kind: 'user', text: text.trim(), cat: 'chat', sent: estimate(text), end: Date.now() } })
-    f({ allow: answer !== 'deny', always: answer === 'always', text, answers })
+    f({ person: true, allow: answer !== 'deny', always: answer === 'always', text, answers })
   }
 
   setKit(id: string, item: string, on: boolean) {
@@ -697,9 +713,9 @@ export class Manager {
       if (b) taken.add(b.id)
       const id = b ? `bg-${b.id}` : `p-${c.pid}`, name = hide(b?.command ?? label(sub))
       const server = !b && servers.find((k) => squash(k.desc).length > 4 && args.includes(squash(launched(k.desc))))
-      const own = !b && (!!server || l.helpers.has(c.pid) || OWN_HELPER.test(sub.map((p) => p.args).join('\n')))
+      const own = !b && !server && ( l.helpers.has(c.pid) || OWN_HELPER.test(sub.map((p) => p.args).join('\n')))
       pids.set(id, c.pid)
-      procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: own ? 'server' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
+      procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: server ? 'server' : own ? 'helper' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
     }
     for (const pid of l.born.keys()) if (![...t, ...loose].some((p) => p.pid === pid)) { l.born.delete(pid); l.helpers.delete(pid) }
     // Background commands that have ended stay on the list, so a person can see how they went.
