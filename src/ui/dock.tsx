@@ -1,6 +1,6 @@
 import { AgentTag } from './icons.tsx'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { Ask, StopAction } from '../shared/events.ts'
+import type { AgentKind, Ask, StopAction } from '../shared/events.ts'
 import { plural, tokens } from '../shared/format.ts'
 import type { AgentState, SessionState } from '../shared/state.ts'
 import { Button, Markdown } from './bits.tsx'
@@ -54,7 +54,7 @@ function StopCard({ s, a, redirect }: { s: SessionState; a: AgentState; redirect
     <div class="acts">{stop.actions.map((x, i) => <Button key={x} kind={i ? 'line' : 'go'} disabled={busy} onClick={() => void act(x)}>{x === 'undo' ? `Undo its ${plural(a.edits.length, 'edit')}` : LABEL[x]}</Button>)}</div>
   </section>
 }
-export async function signIn(agent: 'claude' | 'codex') {
+export async function signIn(agent: AgentKind) {
   toast(`${AGENT[agent]} opens its own sign-in in your browser. Vain never sees it.`)
   const r = await attempt(() => call('agent.login', { agent }))
   if (r?.url) await attempt(() => window.vain.open(r.url!))
@@ -83,7 +83,7 @@ export function Dock({ s, a, openAgent }: { s: SessionState; a: AgentState; open
     <div class="composer">
       <textarea id="reply" ref={box} rows={2} aria-label={label} placeholder={label} value={text} onInput={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }} />
       <div class="foot">
-        <Button class="loaded" onClick={() => set({ tab: 'Context' })}>{on ? `${on} of ${s.kit.length} tools and skills loaded` : s.kit.length ? 'No extra tools loaded' : 'No tools to load'}</Button>
+        <Button class="loaded" onClick={() => set({ tab: 'Context' })}>{on ? `${on} of ${s.kit.length} tools and skills loaded` : s.kit.length ? 'No extra tools loaded' : s.agent === 'antigravity' ? 'Loads all its own tools' : 'No tools to load'}</Button>
         <span class="grow" />{s.model && <span>{s.model}</span>}<AgentTag k={s.agent} />
         <Button kind="go" class="send" aria-label="Send" disabled={!text.trim() || busy} onClick={() => void send()}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" /></svg></Button>
       </div>

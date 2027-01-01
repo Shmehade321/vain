@@ -3,7 +3,7 @@ import type { AgentInfo, Limits } from '../shared/protocol.ts'
 import { oneLine } from '../shared/format.ts'
 import type { Choice } from '../shared/picker.ts'
 import { limits } from './agents/codex.ts'
-import { Rpc, trust } from './agents/rpc.ts'
+import { Acp, Rpc, trust } from './agents/rpc.ts'
 import { hide } from './catalog.ts'
 import { run } from './exec.ts'
 import { direct } from './find.ts'
@@ -23,6 +23,10 @@ export async function account(a: AgentInfo, env: Env, cwd: string): Promise<{ si
       const d = direct(a.path, env), r = await run(d.cmd, [...d.args, 'auth', 'status', '--json'], { env, timeout: 20_000 })
       const v = JSON.parse(r.out)
       return { signedIn: v.loggedIn === true, account: v.loggedIn ? ({ claude_ai: 'Claude plan', 'claude.ai': 'Claude plan', console: 'Anthropic Console', api_key: 'API key' } as Record<string, string>)[v.authMethod] ?? v.subscriptionType ?? 'Signed in' : undefined }
+    }
+    if (a.kind === 'antigravity') {
+      const d = direct(a.path, env), r = await run(d.cmd, [...d.args, 'login', '--status'], { env, timeout: 20_000 })
+      return r.code === 0 ? { signedIn: true, account: 'Antigravity account' } : /not signed in/i.test(`${r.out}${r.err}`) ? { signedIn: false } : {}
     }
     return await codex(a.path, env, cwd, [], async (r) => {
       const v = await r.call('account/read', {}, 20_000), who = v.account
@@ -54,6 +58,13 @@ export async function login(a: AgentInfo, env: Env, cwd: string, done: () => voi
     p.on('error', done); p.on('close', done)
     setTimeout(() => { if (p.exitCode === null && p.pid) void endTree(p.pid) }, 600_000).unref()
     return {} // Claude Code opens the browser itself.
+  }
+  if (a.kind === 'antigravity') {
+    // It opens the browser itself, and answers once the person is done there.
+    const r = new Acp(a.path!, env, cwd, [], { note() {}, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() }), close = () => { if (r.child.pid) void endTree(r.child.pid) }
+    await r.hello()
+    r.call('authenticate', { methodId: 'oauth-personal' }, 600_000).then(close, close)
+    return {}
   }
   let finish = () => {}
   const r = new Rpc(a.path!, env, cwd, [], { note: (m) => { if (m === 'account/login/completed') finish() }, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() })

@@ -1,7 +1,6 @@
-import type { AgentKind, Stop, StopAction } from '../shared/events.ts'
+import { AGENT_NAME, type AgentKind, type Stop, type StopAction } from '../shared/events.ts'
 import { bytes, oneLine, plain } from '../shared/format.ts'
 
-export const AGENT_NAME: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex' }
 export interface Ended {
   agent: AgentKind
   code?: number | null

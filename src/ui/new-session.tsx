@@ -1,6 +1,6 @@
 import { AgentIcon } from './icons.tsx'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { AgentKind, Approvals } from '../shared/events.ts'
+import { AGENTS, type AgentKind, type Approvals } from '../shared/events.ts'
 import { plural, tokens } from '../shared/format.ts'
 import { type Choice, pick } from '../shared/picker.ts'
 import type { RepoInfo } from '../shared/protocol.ts'
@@ -24,7 +24,7 @@ export function NewSession() {
       if (!on) return
       const p = app.settings.repos[r.root]
       setRepo(r); setCommand(r.setup.command); setCopy(r.setup.copy)
-      if (!touched.current) setAgent(p?.agent ?? (app.agents.find((a) => a.kind === 'claude')?.found === false && app.agents.find((a) => a.kind === 'codex')?.found ? 'codex' : 'claude'))
+      if (!touched.current) setAgent(p?.agent ?? (app.agents.find((a) => a.found)?.kind ?? 'claude'))
       setApprovals(p?.approvals ?? 'ask')
     }, (e: Error) => on && setProblem(e.message))
     return () => { on = false }
@@ -43,9 +43,10 @@ export function NewSession() {
   const sorted = useMemo(() => [...chosen].sort((a, b) => Number(b.on) - Number(a.on)), [chosen])
   const out = chosen.filter((k) => !k.on).reduce((n, k) => n + (k.tokens ?? 0), 0), info = app.agents.find((a) => a.kind === agent)
   const recents = [...new Set([folder, ...app.settings.recents].filter(Boolean))]
-  const noSandbox = agent === 'claude' && app.platform === 'win32'
+  const noSandbox = agent === 'antigravity' || (agent === 'claude' && app.platform === 'win32')
+  const mustAllow = agent === 'antigravity' && !!repo?.brings[agent].what.length && !trust
   const start = async () => {
-    if (!repo || !text.trim() || busy) return
+    if (!repo || !text.trim() || busy || mustAllow) return
     setBusy(true)
     const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
     setBusy(false)
@@ -55,10 +56,10 @@ export function NewSession() {
     <h2 class="big">What needs doing?</h2>
     <textarea class="task" rows={4} autofocus aria-label="Task" placeholder="For example: fix the flaky checkout test, or add a column to the orders database" value={text} onInput={(e) => { kept.text = e.currentTarget.value; setText(kept.text) }} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void start() } }} />
     <div class="line">
-      <div role="group" aria-label="Agent" class="pair">{(['claude', 'codex'] as const).map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}><span class={`name ${k}`}><AgentIcon k={k} size={14} /></span>{AGENT[k]}</Button>)}</div>
+      <div role="group" aria-label="Agent" class="pair">{AGENTS.map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}><span class={`name ${k}`}><AgentIcon k={k} size={14} /></span>{AGENT[k]}</Button>)}</div>
       {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
       <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) { setFolder(p); setLook((n) => n + 1) } }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
-      <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
+      <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || mustAllow || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
     </div>
     {problem && <div class="card bad" role="alert"><p>{problem}</p><div class="acts"><Button kind="line" onClick={() => setLook((n) => n + 1)}>Check again</Button></div></div>}
     {info && !info.found && <div class="card need"><h3>Vain cannot find {AGENT[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
@@ -66,15 +67,15 @@ export function NewSession() {
     {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}</p>}
     {repo && repo.brings[agent].what.length > 0 && <section class="card need"><h3>This repository brings its own {AGENT[agent]} settings</h3><p>They can run programs without asking you. Allow them only if you trust the people who wrote them.</p>
       <div class="proof">{repo.brings[agent].what.map((b) => <div key={b.file}><span class="mono">{b.file}</span><span>{b.does}</span></div>)}</div>
-      <label class="option"><input type="checkbox" checked={trust} onChange={() => setTrust(!trust)} /><span><b>Allow them</b> <span class="hint">{agent === 'claude' ? 'Otherwise the agent gets the written instructions in CLAUDE.md, and nothing else from these settings or the repository’s skills.' : 'Otherwise Codex starts without them.'} Vain asks again when they change.</span></span></label></section>}
+      <label class="option"><input type="checkbox" checked={trust} onChange={() => setTrust(!trust)} /><span><b>Allow them</b> <span class="hint">{agent === 'claude' ? 'Otherwise the agent gets the written instructions in CLAUDE.md, and nothing else from these settings or the repository’s skills.' : agent === 'codex' ? 'Otherwise Codex starts without them.' : 'Antigravity cannot leave them out, so the session starts only when you allow them.'} Vain asks again when they change.</span></span></label></section>}
     <section><div class="title"><h3>What it starts with</h3><span aria-live="polite">{kit === undefined ? (repo ? 'Looking for tools' : '') : kit.length ? `${chosen.filter((k) => k.on).length} of ${kit.length} loaded${out ? `, about ${tokens(out)} tokens left out` : ''}` : ''}</span></div>
-      <p class="hint">{kit?.length ? 'Vain picks from your words as you type. Any switch you flip is remembered for this folder.' : kit ? 'No extra tools or skills are installed for this agent. Its own file and command tools are always there.' : repo ? 'Reading the tools and skills this agent has.' : 'Choose a folder to see the tools and skills it can use.'}</p>
+      <p class="hint">{kit?.length ? 'Vain picks from your words as you type. Any switch you flip is remembered for this folder.' : agent === 'antigravity' ? 'Antigravity loads all the tools and skills you gave it. It has no way for vain to leave some out.' : kit ? 'No extra tools or skills are installed for this agent. Its own file and command tools are always there.' : repo ? 'Reading the tools and skills this agent has.' : 'Choose a folder to see the tools and skills it can use.'}</p>
       {sorted.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={<>{k.why}{k.kind === 'mcp' ? <span class="kind"> · Tool server</span> : null}</>} extra={k.tokens ? `about ${tokens(k.tokens)} tokens` : ''} flip={() => setNow({ ...now, [k.id]: !k.on })} />)}
     </section>
     {repo && <details class="opts"><summary>Commands, setup and model</summary>
       <fieldset><legend>When it wants to run a command</legend>
         <label class="option"><input type="radio" name="ap" checked={approvals === 'ask' || noSandbox} onChange={() => setApprovals('ask')} /><span><b>Ask me first</b> <span class="hint">Edits inside its own copy go ahead. Your own agent rules still apply.</span></span></label>
-        <label class="option"><input type="radio" name="ap" disabled={noSandbox} checked={approvals === 'sandbox' && !noSandbox} onChange={() => setApprovals('sandbox')} /><span><b>Run in {AGENT[agent]}'s sandbox</b> <span class="hint">{noSandbox ? 'Claude Code has no sandbox on Windows.' : 'It asks only when the sandbox blocks something.'}</span></span></label></fieldset>
+        <label class="option"><input type="radio" name="ap" disabled={noSandbox} checked={approvals === 'sandbox' && !noSandbox} onChange={() => setApprovals('sandbox')} /><span><b>Run in {AGENT[agent]}'s sandbox</b> <span class="hint">{agent === 'antigravity' ? 'Antigravity’s sandbox cannot change files in vain’s copy, so vain does not offer it.' : noSandbox ? 'Claude Code has no sandbox on Windows.' : 'It asks only when the sandbox blocks something.'}</span></span></label></fieldset>
       <label class="field"><span>Setup command</span><input type="text" value={command} placeholder="None" onInput={(e) => setCommand(e.currentTarget.value)} /><span class="hint">Runs once in the new copy, before the agent starts.</span></label>
       {[...new Set([...repo.setup.copy, ...copy])].map((f) => <label class="option" key={f}><input type="checkbox" checked={copy.includes(f)} onChange={() => setCopy(copy.includes(f) ? copy.filter((x) => x !== f) : [...copy, f])} /><span>Copy <span class="mono">{f}</span> <span class="hint">Git ignores this file, so the copy would not have it.</span></span></label>)}
       <label class="field"><span>Model</span><input type="text" value={model} placeholder={`${AGENT[agent]}'s own default`} onInput={(e) => setModel(e.currentTarget.value)} /></label>

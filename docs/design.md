@@ -6,7 +6,7 @@ It answers three complaints: wasted tokens, unexplained crashes and hangs, and s
 
 **Success** means benchmark tasks pass at least as often as without vain, use at least 30% fewer cost-weighted tokens, and every stopped session shows a cause and a way to go on.
 
-**Not in the first version:** phone apps, a hosted service, team features, a code editor, agents other than Claude Code and Codex. Vain is a new codebase, not a fork.
+**Not in the first version:** phone apps, a hosted service, team features, a code editor, agents other than Claude Code, Codex and Google Antigravity. Vain is a new codebase, not a fork.
 
 ## What a person sees
 
@@ -39,24 +39,28 @@ Electron window (Preact) <-IPC-> Electron main <-local socket-> background servi
 
 **Codex** is the person's own install, driven through `codex app-server`.
 
-**Sign-in** happens in the agent's own flow (`claude auth login`, Codex `account/login/start`). Vain never reads an agent's saved login. API keys are encrypted by Electron with the operating system's credential store. The window's main process sends a key to the service, which holds it in memory only and passes it only to the agent that needs it. Known key values are replaced with `[key]` before anything is stored or shown. An agent's own shell can still read its key; the README says so. If the service restarts with no window, a session that needs a key waits for the app to open.
+**Antigravity** is the person's own install, driven through `agy acp`, the Agent Client Protocol. [Google's terms](https://antigravity.google/terms) (section 6, read on 1 January 2027) permit running the unmodified program through its supported interfaces, and name a third-party window over that protocol as an example. They forbid using its sign-in directly, changing the program, and sharing or reselling access. Vain does none of these.
+
+**Sign-in** happens in the agent's own flow (`claude auth login`, Codex `account/login/start`, Antigravity `authenticate`). An API key for Antigravity is used in a folder of its own (`~/.gemini/antigravity-vain`), because signing in with a key would otherwise replace the person's own sign-in. Vain never reads an agent's saved login. API keys are encrypted by Electron with the operating system's credential store. The window's main process sends a key to the service, which holds it in memory only and passes it only to the agent that needs it. Known key values are replaced with `[key]` before anything is stored or shown. An agent's own shell can still read its key; the README says so. If the service restarts with no window, a session that needs a key waits for the app to open.
 
 **Finding the programs.** Apps opened from the Dock or Start menu get a short PATH, so vain asks the login shell for the real one, resolves Windows `.cmd` shims, and lets the person set a path. Agents get a clean environment without `ELECTRON_*`. Settings shows the program, version and sign-in, and warns when an `ANTHROPIC_API_KEY` already set on the computer would be billed instead of a plan.
 
-**Approvals.** Edits inside the worktree are allowed, except to files that programs obey, such as `.git`, `.claude`, `.codex`, `.vscode` and `.mcp.json`. For commands the person chooses *Ask first* (default) or *Run in the agent's sandbox*. Claude Code has no sandbox on Windows, so only *Ask first* is offered there; if a sandbox cannot start, the session stops with that reason and offers *Ask first*. The person's own Claude Code and Codex rules still apply; those of a repository do not skip a question. A card shows the entire command and offers Allow once, Allow for this session, or Deny. Questions and plans from the agent get their own cards. A request vain does not understand is declined and shown, never left hanging.
+**Approvals.** Edits inside the worktree are allowed, except to files that programs obey, such as `.git`, `.claude`, `.codex`, `.agents`, `.vscode` and `.mcp.json`. For commands the person chooses *Ask first* (default) or *Run in the agent's sandbox*. Claude Code has no sandbox on Windows, and Antigravity's cannot write to a git worktree, so only *Ask first* is offered there; if a sandbox cannot start, the session stops with that reason and offers *Ask first*. The person's own Claude Code and Codex rules still apply; those of a repository do not skip a question. A card shows the entire command and offers Allow once, Allow for this session, or Deny. Questions and plans from the agent get their own cards. A request vain does not understand is declined and shown, never left hanging.
 
-| Need | Claude Code | Codex |
-| --- | --- | --- |
-| Choose MCP servers | strict MCP config listing only the chosen servers | `mcp_servers.<name>.enabled=false` for the rest |
-| Choose skills | `skillOverrides: off` for the rest | `skills.config` with `enabled=false` for the rest |
-| Hold an agent | the after-tool hook waits, so no further model call is made; works per subagent | `turn/interrupt` on that agent's thread, and on every thread for Pause all |
-| Redirect | the hook returns the person's words as added context | new `turn/start` on that thread |
-| Message a working subagent | delivered by its next hook | `turn/steer` |
-| Message a finished subagent | sent through the main agent, and the box says so | new turn on its thread |
-| Trim output | after-tool hook replaces the output | `tool_output_token_limit` |
-| Background process logs | the output file named by the tool result | the command item's output |
+| Need | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| Choose MCP servers | strict MCP config listing only the chosen servers | `mcp_servers.<name>.enabled=false` for the rest | not possible, all are loaded |
+| Choose skills | `skillOverrides: off` for the rest | `skills.config` with `enabled=false` for the rest | not possible, all are loaded |
+| Hold an agent | the after-tool hook waits, so no further model call is made; works per subagent | `turn/interrupt` on that agent's thread, and on every thread for Pause all | `session/cancel` for the main agent, which also ends its subagents; a subagent waits at its next question |
+| Redirect | the hook returns the person's words as added context | new `turn/start` on that thread | new `session/prompt` |
+| Message a working subagent | delivered by its next hook | `turn/steer` | through the main agent |
+| Message a finished subagent | sent through the main agent, and the box says so | new turn on its thread | sent through the main agent |
+| Trim output | after-tool hook replaces the output | `tool_output_token_limit` | Antigravity's own cap |
+| Background process logs | the output file named by the tool result | the command item's output | not available |
 
-Two limits come from the agents. Claude Code lets a hook replace only the output of commands that succeed, so failed output is left at Claude Code's own cap. Codex ignores hooks an app supplies until the person trusts them, so vain uses Codex's own output limit there, and the trimmer serves Claude Code only. A subagent someone stopped cannot be resumed directly; vain offers to ask the main agent to restart it.
+**Antigravity's limits.** It takes no words while a question is open, so vain keeps them until the answer. A refusal ends its turn, and words typed with the refusal start the next one. It has no call that ends one subagent: vain refuses every step of a stopped subagent and asks the main agent to end it. It does not name the subagent behind a step, so when several start together vain numbers them. It offers only a single yes, so vain itself remembers *Allow for this session*, for exactly that command. It may write to the system's temporary folder without asking, and it reports no tokens for subagents.
+
+Two limits come from the other agents. Claude Code lets a hook replace only the output of commands that succeed, so failed output is left at Claude Code's own cap. Codex ignores hooks an app supplies until the person trusts them, so vain uses Codex's own output limit there, and the trimmer serves Claude Code only. A subagent someone stopped cannot be resumed directly; vain offers to ask the main agent to restart it.
 
 A session is *Ready to review* only when the main agent has finished **and** no subagent is running.
 
@@ -79,7 +83,7 @@ Every stop has a named cause, a sentence, evidence, and at least one action: exi
 
 Out of memory is claimed only with evidence (a heap error, or a kill while free memory was low). Otherwise it says the system killed it.
 
-**Repository settings.** A repository can bring settings that run programs or let commands through: Claude Code hooks, environment, plugins, skills with their own permissions, and anything in `.codex`. Vain lists them before the session starts and leaves them out until the person allows them. The answer covers exactly what was listed, so a change asks again. Without them, Claude Code still gets the written instructions in `CLAUDE.md`.
+**Repository settings.** A repository can bring settings that run programs or let commands through: Claude Code hooks, environment, plugins, skills with their own permissions, anything in `.codex`, and anything but skills, rules and workflows in `.agents` and its other spellings. Vain lists them before the session starts and leaves them out until the person allows them. The answer covers exactly what was listed, so a change asks again. Without them, Claude Code still gets the written instructions in `CLAUDE.md`. Antigravity runs them at once and has no way to leave them out, so without permission its session does not start.
 
 **Pause and Stop.** *Pause all* also holds agents that would wake later, until *Continue*. *Stop* also covers the setup command and a start that is under way. It ends everything the agent started, also programs that cut themselves loose, which it knows by a mark in the environment they inherit. On Windows, Git Bash hides the parent of what it starts, so vain asks Git Bash. If the system cannot list its programs, vain ends the agent itself and says that something may still run.
 

@@ -21,6 +21,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The tests drive the real programs against a stand-in model on this machine. No account or key is used.
       - run: npm install -g @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
+      # Google publishes Antigravity only as files, so each one is checked against the copy the tests were written for.
+      - name: Install Antigravity
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) file=agy_cli_linux_x64.tar.gz sum=5b977614001ccb9463753b89073c78ad2a38cb1f28f411512f9f1764e8d7f597 ;;
+            macOS) file=agy_cli_mac_arm64.tar.gz sum=b73ec87ea168deea833c903494dfb0db6b5cbf8c0611f9525ccaabd604d801b8 ;;
+            Windows) file=agy_cli_windows_x64.zip sum=e2b0df191173af0652a2afe3e7007a5c191b1099f50161a0f724c10c0f40663c ;;
+          esac
+          mkdir -p "$HOME/agy" && cd "$HOME/agy"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.7/$file"
+          if command -v sha256sum > /dev/null; then echo "$sum  $file" | sha256sum -c -; else echo "$sum  $file" | shasum -a 256 -c -; fi
+          case "$file" in
+            *.zip) unzip -q "$file" && mv antigravity.exe agy.exe && cygpath -w "$PWD" >> "$GITHUB_PATH" ;;
+            *) tar xzf "$file" && mv antigravity agy && echo "$PWD" >> "$GITHUB_PATH" ;;
+          esac
+          rm "$file"
       - name: Install Blood
         if: runner.os != 'Windows'
         run: |

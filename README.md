@@ -6,7 +6,7 @@ Run several coding agents at once, see what each one is doing, and find out why 
 
 ![A session with four subagents. One is held because the same command failed three times.](docs/images/session.png)
 
-Vain is a desktop app for the [Claude Code](https://code.claude.com) and [Codex](https://github.com/openai/codex) you already have. It uses your own plan or API key, on your own computer. It is not made or endorsed by Anthropic or OpenAI.
+Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [Google Antigravity](https://antigravity.google) you already have. It uses your own plan or API key, on your own computer. It is not made or endorsed by Anthropic, OpenAI or Google.
 
 > **This is a preview.** The token savings are built but not benchmarked, so vain makes no claim about how much they save. See [Benchmark](#benchmark).
 
@@ -14,7 +14,7 @@ Vain is a desktop app for the [Claude Code](https://code.claude.com) and [Codex]
 
 - **Shows every agent on one timeline.** Taller blocks used more tokens, dashed outlines were trimmed, red failed.
 - **Shows what is running.** Subagents, dev servers, test runs and tool servers, with their load, their log and a Stop button.
-- **Loads only what a task needs.** As you type, vain picks the skills and tool servers your words mention and tells you why. You can switch any of them.
+- **Loads only what a task needs.** As you type, vain picks the skills and tool servers your words mention and tells you why. You can switch any of them. Antigravity always loads everything it has.
 - **Trims long command output.** The start, the end and every error stay. The agent can open the complete output, and so can you.
 - **Holds an agent that goes in circles.** After the same failure three times, vain pauses it before it spends more. Continue, redirect it, or undo its edits. Other agents keep working.
 - **Says what went wrong.** Signed out, out of memory, usage limit, lost network, and more, each with the evidence and a next step.
@@ -24,7 +24,7 @@ Each session works in its own git worktree on its own branch. Vain never pushes 
 
 ## Install
 
-You need git, and Claude Code 2.1.326 or Codex 0.180.0 or newer.
+You need git and at least one agent: Claude Code 2.1.326, Codex 0.180.0 or the [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli) 1.6.7, or newer.
 
 There are no signed installers yet. Build it yourself, with Node 22.18 or newer and pnpm:
 
@@ -41,7 +41,7 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Your account and your data
 
-- You sign in through Claude Code's or Codex's own page. Vain never reads the login they save. It does read your tool server lists from their settings, and shows them with keys hidden.
+- You sign in through the agent's own page. Vain never reads the login they save. It does read your tool server lists from their settings, and shows them with keys hidden.
 - API keys are encrypted with your system's credential store and given only to the agent that uses them. **An agent can run commands, and those commands can read its key.** This is also true when you use the agent without vain.
 - Nothing is sent to the makers of vain. There is no usage tracking, and vain opens no network port.
 - Sessions are stored on your computer in the folder below. They contain what agents read and wrote. Archiving a session deletes them.
@@ -57,8 +57,10 @@ macOS and Windows are the targets. Linux is used for development.
 - By default an agent asks before commands. Claude Code and Codex run some commands that only read without asking, and your own rules for them can allow more. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
 - Undo restores files the agent changed with its edit tools. It does not undo what its commands did or what you have committed, and it leaves a file alone if something else changed it since.
 - Claude Code does not let vain trim the output of a command that failed. For Codex, vain sets Codex's own output limit.
+- Antigravity gives other apps less control. It always loads the skills and tool servers you gave it, its long output is not trimmed by vain, and its sandbox cannot be used. Refusing a step ends its turn. A subagent can be held only at its next step that needs a yes, and Stop on one subagent refuses its steps and asks the main agent to end it. The tokens its subagents use are not reported.
+- Antigravity may write to the system's temporary folder without asking.
 - Files git ignores are not in the new copy. Vain offers to copy `.env` files and to run your install command.
-- A repository can bring settings that run programs. Vain shows them first and leaves them out until you allow them.
+- A repository can bring settings that run programs. Vain shows them first and leaves them out until you allow them. Antigravity cannot leave them out, so it starts only after you allow them.
 
 ## Benchmark
 
@@ -78,4 +80,4 @@ Thirty tasks show a large drop in quality, not a small one.
 
 Vain is under the [MIT license](LICENSE). The Claude Agent SDK it includes is under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance).
 
-Vain is an independent project. OpenAI and Anthropic do not make, sponsor or endorse it. Codex and its icon belong to OpenAI, and Claude Code belongs to Anthropic. The icon in `assets/agents/` only names the product it stands for, is shown unchanged, and is not covered by vain's license.
+Vain is an independent project. OpenAI, Anthropic and Google do not make, sponsor or endorse it. Codex and its icon belong to OpenAI, Claude Code belongs to Anthropic, and Antigravity belongs to Google. The icon in `assets/agents/` only names the product it stands for, is shown unchanged, and is not covered by vain's license.

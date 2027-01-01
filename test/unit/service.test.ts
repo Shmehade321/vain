@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addressFile, connect } from '../../src/app/client.ts'
+import { failure, fill, printed, questionsOf } from '../../src/service/agents/antigravity.ts'
 import { unwrap } from '../../src/service/agents/codex.ts'
 import { claudeCatalog, front, hide } from '../../src/service/catalog.ts'
 import { direct, older, tidy, which } from '../../src/service/find.ts'
@@ -18,6 +19,30 @@ let dir: string
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vain unit-')) })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 const put = (f: string, t: string) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t) }
+
+describe('what Antigravity says', () => {
+  it('tells a failure from an answer', () => {
+    expect(failure('All done ⚠ careful')).toBeUndefined()
+    expect(failure('\n⚠ agent executor error: generating and executing: Error 401, Message: bad key, Status: UNAUTHENTICATED, Details: []\n')).toEqual({ message: 'Error 401, Message: bad key, Status: UNAUTHENTICATED, Details: []', status: 401, kind: 'unauthorized' })
+    expect(failure('⚠ Error 503, Message: busy')).toEqual({ message: 'Error 503, Message: busy', status: 503 })
+  })
+  it('shows what a command printed, without the sentence before it', () => {
+    expect(printed('Command exited with code 1.\n\nCommand output:\nboom\n')).toBe('boom\n'); expect(printed('Command exited with code 0.\n\nNo output from the command.')).toBe(''); expect(printed('plain')).toBe('plain')
+  })
+  it('turns its form into questions, and the answers back into the form', () => {
+    const one = (...t: string[]) => t.map((title, i) => ({ const: String(i + 1), title }))
+    const form = questionsOf({ properties: { q1: { type: 'string', title: 'Store?', oneOf: one('Redis', 'Redis, small') }, q1_other: { type: 'string' }, q2: { type: 'array', title: 'Parts?', items: { anyOf: one('Cart', 'Login, old', 'Login') } }, q2_other: { type: 'string' } } })
+    expect(form.map((f) => f.q)).toEqual([{ question: 'Store?', multi: false, options: [{ label: 'Redis' }, { label: 'Redis, small' }] }, { question: 'Parts?', multi: true, options: [{ label: 'Cart' }, { label: 'Login, old' }, { label: 'Login' }] }])
+    expect(fill(form, { 'Store?': 'Redis, small', 'Parts?': 'Cart, Login, old, and $& more' })).toEqual({ q1: '2', q2: ['1', '2'], q2_other: 'and $& more' })
+    expect(fill(form, { 'Store?': 'Something, Redis' })).toEqual({ q1_other: 'Something, Redis' })
+  })
+  it('lists what a repository brings for it, and protects those files', () => {
+    for (const f of ['.agents/hooks.json', '.agents/skills/a/SKILL.md', '.agents/rules/x.md', '_agents/mcp_config.json', '.agent/plugins/p/plugin.json', '.agents/notes.md']) put(f, '{}')
+    expect(brought(dir, 'antigravity').what).toEqual([{ file: '.agents/hooks.json', does: 'commands that run by themselves' }, { file: '.agent/plugins/p/plugin.json', does: 'plugins' }, { file: '_agents/mcp_config.json', does: 'tool servers' }])
+    for (const d of ['.agents', '.agent', '_agents', '_agent', '.gemini']) expect(own(dir, path.join(dir, d, 'x'))).toBe(false)
+    expect(own(dir, path.join(dir, 'my_agents/x'))).toBe(true)
+  })
+})
 
 describe('processes', () => {
   it('reads ps on macOS and Linux, and Windows JSON', () => {

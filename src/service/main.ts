@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AgentKind } from '../shared/events.ts'
+import { AGENTS, type AgentKind } from '../shared/events.ts'
 import type { AgentInfo } from '../shared/protocol.ts'
 import { account, login } from './accounts.ts'
 import { inspect, loginEnv } from './find.ts'
@@ -30,10 +30,10 @@ async function main() {
   // Windows may connect at once, but get no answer before the sessions are there.
   let up = () => {}
   const recovered = new Promise<void>((r) => { up = r })
-  const look = async (kinds: AgentKind[] = ['claude', 'codex'], fresh = false): Promise<AgentInfo[]> => {
+  const look = async (kinds: readonly AgentKind[] = AGENTS, fresh = false): Promise<AgentInfo[]> => {
     useEnv(await loginEnv(fresh))
     await Promise.all(kinds.map(async (k) => {
-      const put = (a: AgentInfo) => { m.agents = [...m.agents.filter((x) => x.kind !== k), a].sort((x, y) => x.kind.localeCompare(y.kind)); server.push({ push: 'agents', agents: m.agents }) }
+      const put = (a: AgentInfo) => { m.agents = [...m.agents.filter((x) => x.kind !== k), a].sort((x, y) => AGENTS.indexOf(x.kind) - AGENTS.indexOf(y.kind)); server.push({ push: 'agents', agents: m.agents }) }
       const was = m.agents.find((x) => x.kind === k), a = await inspect(k, m.settings.paths[k], !!m.keys[k])
       put({ ...a, signedIn: was?.signedIn, account: was?.account })
       const { limits, ...who } = await account(a, await loginEnv(), dir)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { Bridge, Link } from '../app/bridge.ts'
-import type { AgentKind } from '../shared/events.ts'
+import { AGENT_NAME } from '../shared/events.ts'
 import type { AgentInfo, Limits, Method, Params, Proc, Push, Result } from '../shared/protocol.ts'
 import { DEFAULTS, type Settings } from '../shared/settings.ts'
 import { group, reduce, sessionCode, type SessionState } from '../shared/state.ts'
@@ -91,7 +91,7 @@ export function start() {
 }
 export function flipTheme() { const theme = app.theme === 'dark' ? 'light' : 'dark'; document.body.className = theme; void bridge.theme(theme); set({ theme }) }
 export const saveSettings = (s: Settings) => { set({ settings: s }); return attempt(() => call('settings.set', { settings: s })) }
-export const AGENT: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex' }
+export const AGENT = AGENT_NAME
 
 // Unsent text and open parts of the screen, kept while moving between sessions.
 export const drafts = new Map<string, string>()

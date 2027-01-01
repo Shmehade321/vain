@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { AGENTS } from '../shared/events.ts'
 import { type Method, type Push, UserError } from '../shared/protocol.ts'
 import { dataDir, privateDir } from '../service/paths.ts'
 import type { Command, Link } from './bridge.ts'
@@ -38,7 +39,7 @@ async function attach(first = true): Promise<void> {
   c.onPush = (p) => { notify(p); tell('push', p) }
   c.onClose = () => { if (client !== c || quitting) return; client = undefined; void attach() }
   if (!compatible(c.ready)) return setLink({ state: 'old', working: c.ready.working, must: true })
-  for (const k of ['claude', 'codex'] as const) { const key = keys.get(k); if (key) await c.call('key.set', { agent: k, key }) }
+  for (const k of AGENTS) { const key = keys.get(k); if (key) await c.call('key.set', { agent: k, key }) }
   setLink(old ? { state: 'old', working: c.ready.working, must: false } : { state: 'up' })
 }
 async function replace(c: Client) {
@@ -90,7 +91,7 @@ reply('open', async (address: string) => {
   const r = await dialog.showMessageBox(win!, { type: 'question', message: 'Open this address in your browser?', detail: u.href, buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1 })
   if (r.response === 0) await shell.openExternal(u.href)
 })
-reply('key', async (agent, key: string | null) => { if (agent !== 'claude' && agent !== 'codex') throw new UserError('Unknown agent'); const k = key?.trim() || null; if (!client) throw new UserError('Vain is reconnecting. Try again in a moment.'); keys.set(agent, k); await client.call('key.set', { agent, key: k }) })
+reply('key', async (agent, key: string | null) => { if (!AGENTS.includes(agent)) throw new UserError('Unknown agent'); const k = key?.trim() || null; if (!client) throw new UserError('Vain is reconnecting. Try again in a moment.'); keys.set(agent, k); await client.call('key.set', { agent, key: k }) })
 reply('restart', async () => { if (client) await replace(client); else await attach() })
 
 function menu() {

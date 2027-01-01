@@ -4,7 +4,9 @@ import type { AgentKind } from '../shared/events.ts'
 import type { AgentInfo } from '../shared/protocol.ts'
 import { run } from './exec.ts'
 
-export const MINIMUM: Record<AgentKind, string> = { claude: '2.1.326', codex: '0.180.0' }
+export const MINIMUM: Record<AgentKind, string> = { claude: '2.1.326', codex: '0.180.0', antigravity: '1.6.7' }
+/** What the program is called on disk. */
+export const PROGRAM: Record<AgentKind, string> = { claude: 'claude', codex: 'codex', antigravity: 'agy' }
 const DROP = /^(ELECTRON_|VAIN_|CLAUDECODE$|CLAUDE_CODE_(ENTRYPOINT|SSE_PORT|SESSION_ID|CHILD_SESSION)$|NODE_OPTIONS$|npm_)/
 
 let shellEnv: Promise<Record<string, string>> | undefined
@@ -67,8 +69,8 @@ export function older(a: string, b: string): boolean {
 
 export async function inspect(kind: AgentKind, manual: string | undefined, hasKey: boolean): Promise<AgentInfo> {
   const env = await loginEnv()
-  const base = { kind, envKey: !!env[kind === 'claude' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'], hasKey }
-  const file = manual || which(kind, env)
+  const base = { kind, envKey: kind !== 'antigravity' && !!env[kind === 'claude' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'] /* Antigravity leaves a key in the environment alone unless told to use it. */, hasKey }
+  const file = manual || which(PROGRAM[kind], env)
   if (!file) return { ...base, found: false }
   try {
     const d = direct(file, env)

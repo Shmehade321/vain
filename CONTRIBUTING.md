@@ -5,11 +5,11 @@ pnpm install
 pnpm start        # build and open the app
 pnpm typecheck
 pnpm test         # unit tests, about a minute
-pnpm test:agents  # drives the real claude and codex programs against a stand-in model
+pnpm test:agents  # drives the real claude, codex and agy programs against a stand-in model
 pnpm test:e2e     # clicks through the real app
 ```
 
-`test:agents` and `test:e2e` need both programs on your PATH. They use temporary folders and a stand-in model on your computer, never your account.
+`test:agents` and `test:e2e` need all three programs on your PATH. They use temporary folders and a stand-in model on your computer, never your account.
 
 ## Where things are
 
