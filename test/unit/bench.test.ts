@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 import { check, make, SKILLS, solve } from '../../bench/fixture.ts'
 import { compare, summary, type Row } from '../../bench/summary.ts'
+import { finish, PLANTED } from '../../bench/look.ts'
 import { HARD } from '../../bench/hard.ts'
 import { LONG, TASKS } from '../../bench/tasks.ts'
 import { claudeCatalog } from '../../src/service/catalog.ts'
@@ -21,6 +22,13 @@ describe('every task fails first and passes with its answer', () => {
     solve(t, dir)
     const after = check(t, dir, path.join(base, 'hidden')); expect(after.pass, after.out).toBe(true)
     const own = spawnSync('node', ['scripts/test.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } }); expect(own.status, own.stdout.slice(-3000)).toBe(0)
+  }, 120_000)
+})
+describe('every planted mistake passes the tests in the folder and fails a hidden one', () => {
+  test.each(PLANTED.map((p) => [p.what, p] as const))('%s', async (_, p) => {
+    const dir = fs.mkdtempSync(path.join(base, 'planted-')), t = HARD.find((x) => x.id === p.task)!; make(t, dir); finish(t, dir, p)
+    const own = spawnSync('node', ['scripts/test.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } }); expect(own.status, own.stdout.slice(-2000)).toBe(0)
+    expect(check(t, dir, path.join(base, 'hidden planted')).pass).toBe(false)
   }, 120_000)
 })
 test('no task names a tool it does not need', () => {

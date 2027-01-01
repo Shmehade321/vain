@@ -78,6 +78,8 @@ pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop,step --
 
 Thirty tasks show a large drop in quality, not a small one. `--tasks long` runs four longer sessions instead, each a list of six of these tasks. `--tasks hard` runs four tasks with many rules that touch each other, where the tests in the folder cover little, to see what a cheaper start gets wrong and whether vain notices. Neither counts for a release.
 
+`pnpm bench:look --agent claude --model NAME --yes` asks only the second look: 12 finished tasks with a planted mistake that their tests miss, and 4 without one.
+
 ## More
 
 - [Design](docs/design.md): how it works and why

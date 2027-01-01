@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { once } from '../../bench/run.ts'
+import { ask, PLANTED } from '../../bench/look.ts'
+import { HARD } from '../../bench/hard.ts'
 import { TASKS } from '../../bench/tasks.ts'
 import { inspect, loginEnv } from '../../src/service/find.ts'
 import { anthropic, sh, type Fake } from '../fakes/anthropic.ts'
@@ -42,6 +44,12 @@ it('starts small, and goes on with the full setting when npm test fails', async 
 it('keeps what the second look said, and lets the smaller start answer it', async () => {
   api.script = (b) => { const t = JSON.stringify(b.messages); return t.includes('Another agent says') ? { text: 'The total is wrong' } : t.includes('A reviewer who saw only') || results(b) ? { text: 'done' } : { tools: [write] } }
   expect(await go('step')).toMatchObject({ pass: true, level: 'small', said: 'The total is wrong', look: 'Found something' })
+}, 60_000)
+it('asks the second look about work with and without a planted mistake', async () => {
+  api.script = (b) => ({ text: JSON.stringify(b.messages).includes('at <= h.end') ? 'It ends too late' : 'OK' })
+  const info = await inspect('claude', undefined, false), stock = HARD.find((t) => t.id === 'hard-stock')!, c = { agent: 'claude' as const, model: 'claude-opus-5-6', task: stock }
+  expect(await ask({ ...c, planted: PLANTED[0] }, w.base, info.path!)).toMatchObject({ found: true, said: 'It ends too late' }); expect((await ask(c, w.base, info.path!)).tokens).toBeGreaterThan(100)
+  expect(await ask(c, w.base, info.path!)).toMatchObject({ found: false, planted: undefined })
 }, 60_000)
 it('does not count a run that never had a chance', async () => {
   api.script = () => ({ status: 401 } as never)
