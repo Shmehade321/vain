@@ -16,13 +16,13 @@ import { DEFAULTS, type Savings } from '../src/shared/settings.ts'
 import { sessionCode, type SessionState } from '../src/shared/state.ts'
 import { check, make, SKILLS } from './fixture.ts'
 import { code, read, SAVINGS, summary, type Row } from './summary.ts'
-import { TASKS, type Task } from './tasks.ts'
+import { LONG, TASKS, type Task } from './tasks.ts'
 
 const HELP = `Usage: pnpm bench --agent claude|codex --model NAME [options]
 
   --savings LIST   none, all, pick, trim, loop. Separate with commas. Default: none,all
   --runs N         how often each task is run. Default: 3
-  --tasks LIST     only these tasks
+  --tasks LIST     only these tasks. "long" means the four longer ones, which are not part of the thirty
   --max N          stop after N cost-weighted tokens in this go. Default: 3000000
   --minutes N      give up on a task after N minutes. Default: 15
   --yes            start. Without it, only the plan is shown
@@ -80,14 +80,14 @@ export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeo
 async function main() {
   const { values: v } = parseArgs({ options: { agent: { type: 'string' }, model: { type: 'string' }, savings: { type: 'string', default: 'none,all' }, runs: { type: 'string', default: '3' }, tasks: { type: 'string' }, max: { type: 'string', default: '3000000' }, minutes: { type: 'string', default: '15' }, yes: { type: 'boolean' }, help: { type: 'boolean' } } })
   if (v.help || (v.agent !== 'claude' && v.agent !== 'codex')) { console.log(HELP); process.exit(v.help ? 0 : 1) }
-  const agent = v.agent, names = v.savings!.split(','), chosen = v.tasks?.split(','), dir = path.join(import.meta.dirname, 'results')
+  const agent = v.agent, names = v.savings!.split(','), chosen = v.tasks?.split(',').flatMap((t) => (t === 'long' ? LONG.map((x) => x.id) : [t])), all = [...TASKS, ...LONG], dir = path.join(import.meta.dirname, 'results')
   names.forEach(savingsFor)
-  const unknown = chosen?.filter((t) => !TASKS.some((x) => x.id === t)); if (unknown?.length) throw new Error(`There is no task called ${unknown.join(', ')}.`)
+  const unknown = chosen?.filter((t) => !all.some((x) => x.id === t)); if (unknown?.length) throw new Error(`There is no task called ${unknown.join(', ')}.`)
   const now = code(), have = new Set(read(dir).filter((r) => r.agent === agent && r.model === v.model && r.code === now).map((r) => `${r.task} ${r.run} ${r.savings}`))
   // Settings take turns, so a slow hour or a changed model affects all of them alike. The order rotates, because a
   // later run can profit from what an earlier one left in the provider's prompt cache.
   const plans: Plan[] = []
-  for (let run = 1; run <= +v.runs!; run++) for (const [n, task] of TASKS.entries()) for (const savings of names.map((_, i) => names[(i + n + run) % names.length]!)) if ((!chosen || chosen.includes(task.id)) && !have.has(`${task.id} ${run} ${savings}`)) plans.push({ agent, model: v.model, savings, run, task, minutes: +v.minutes! })
+  for (let run = 1; run <= +v.runs!; run++) for (const [n, task] of all.entries()) for (const savings of names.map((_, i) => names[(i + n + run) % names.length]!)) if ((chosen ? chosen.includes(task.id) : TASKS.includes(task)) && !have.has(`${task.id} ${run} ${savings}`)) plans.push({ agent, model: v.model, savings, run, task, minutes: +v.minutes! })
   console.log(`${plans.length} runs to do with ${agent}${v.model ? ` and ${v.model}` : ''}, ${have.size} already done. Stops after ${tokens(+v.max!)} cost-weighted tokens.`)
   if (!v.yes) { console.log('Nothing was started. Add --yes to start. This uses your plan or API key.'); return }
   const info = await inspect(agent, undefined, false)

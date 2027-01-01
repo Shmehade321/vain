@@ -73,7 +73,7 @@ pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop        
 pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop --yes  # uses your key or plan
 ```
 
-Thirty tasks show a large drop in quality, not a small one.
+Thirty tasks show a large drop in quality, not a small one. `--tasks long` runs four longer sessions instead, each a list of six of these tasks. They show what the savings do in longer work and do not count for a release.
 
 ## More
 

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 import { check, make, SKILLS, solve } from '../../bench/fixture.ts'
 import { summary, type Row } from '../../bench/summary.ts'
-import { TASKS } from '../../bench/tasks.ts'
+import { LONG, TASKS } from '../../bench/tasks.ts'
 import { claudeCatalog } from '../../src/service/catalog.ts'
 import { pick } from '../../src/shared/picker.ts'
 
@@ -14,7 +14,7 @@ afterAll(() => fs.rmSync(base, { recursive: true, force: true }))
 
 test('there are thirty different tasks', () => expect(new Set(TASKS.map((t) => t.id)).size).toBe(30))
 describe('every task fails first and passes with its answer', () => {
-  test.each(TASKS.map((t) => [t.id, t] as const))('%s', async (id, t) => {
+  test.each([...TASKS, ...LONG].map((t) => [t.id, t] as const))('%s', async (id, t) => {
     const dir = path.join(base, id); fs.mkdirSync(dir); make(t, dir)
     expect(check(t, dir, path.join(base, 'hidden'), 8000).pass).toBe(false)
     solve(t, dir)
@@ -26,7 +26,7 @@ test('no task names a tool it does not need', () => {
   const dir = path.join(base, 'kit'); fs.mkdirSync(dir); make(TASKS[0]!, dir)
   const { kit } = claudeCatalog(dir, { HOME: path.join(base, 'nobody') })
   expect(kit.length).toBe(SKILLS.length + 1)
-  for (const t of TASKS) expect(pick(t.prompt, kit).filter((k) => k.on).map((k) => `${t.id}: ${k.name}, ${k.why}`)).toEqual([])
+  for (const t of [...TASKS, ...LONG]) expect(pick(t.prompt, kit).filter((k) => k.on).map((k) => `${t.id}: ${k.name}, ${k.why}`)).toEqual([])
 })
 
 describe('results', () => {
@@ -36,6 +36,7 @@ describe('results', () => {
     expect(s.trim).toMatchObject({ passed: 81, before: 80, of: 90, fewer: 30, ok: true })
   })
   test('runs of another version of a saving, or more than three, do not count', () => { const r = rows('trim', () => true, 700); expect(summary([...rows('none', () => true, 1000), ...r.map((x) => ({ ...x, run: x.run + 3 }))]).trim).toBeUndefined() })
+  test('longer tasks do not count among the thirty', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 700), { ...rows('trim', () => false, 9)[0]!, task: LONG[0]!.id }]).trim).toMatchObject({ passed: 90, of: 90, fewer: 30 }))
   test('one task fewer is not enough', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', (i) => i > 0, 10)]).trim!.ok).toBe(false))
   test('an unfinished run gives no result', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 10).slice(1)]).trim).toBeUndefined())
   test('agents are compared with themselves', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 10, 'codex')]).trim).toBeUndefined())
