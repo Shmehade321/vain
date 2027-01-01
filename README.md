@@ -26,7 +26,9 @@ Each session works in its own git worktree on its own branch. Vain never pushes 
 
 You need git and at least one agent: Claude Code 2.1.326, Codex 0.180.0 or the [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli) 1.6.7, or newer.
 
-There are no signed installers yet. Build it yourself, with Node 22.18 or newer and pnpm:
+Download the installer for macOS or Windows from [Releases](https://github.com/Shmehade321/vain/releases). The installers are not signed, so the system stops them the first time. On macOS, open System Settings, Privacy & Security, and choose Open Anyway. On Windows, choose More info, then Run anyway.
+
+Or build it yourself, with Node 22.18 or newer and pnpm:
 
 ```sh
 git clone https://github.com/Shmehade321/vain && cd vain
@@ -34,8 +36,6 @@ pnpm install
 pnpm start      # run it
 pnpm run package   # make an installer in release/
 ```
-
-An installer you did not build yourself is stopped by the system the first time, because it is not signed. On macOS, open System Settings, Privacy & Security, and choose Open Anyway. On Windows, choose More info, then Run anyway.
 
 macOS and Windows are the targets. Linux is used for development.
 
