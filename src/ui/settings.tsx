@@ -34,17 +34,22 @@ export function Settings() {
 function Num({ label, value, set, ...r }: { label: string; value: number; min: number; max: number; step?: number; set: (n: number) => void }) {
   return <label class="field row"><span>{label}</span><input type="number" value={value} {...r} onChange={(e) => { const n = Number(e.currentTarget.value); if (Number.isFinite(n) && n) set(Math.min(r.max, Math.max(r.min, Math.round(n)))) }} /></label>
 }
+const Out = ({ to, children }: { to: string; children: string }) => <a href={to} onClick={(e) => { e.preventDefault(); void attempt(() => bridge.open(to)) }}>{children}</a>
 function Agent({ a, s, put }: { a: AgentInfo; s: S; put: (p: Partial<S>) => void }) {
   const [key, setKey] = useState(''), k: AgentKind = a.kind, byKey = s.auth[k] === 'key'
-  const save = async (v: string | null) => { const bad = await bridge.setKey(k, v); if (bad) return toast(bad, true); setKey(''); toast(v ? 'Key saved, encrypted by your computer.' : 'Key removed.'); put({ auth: { ...s.auth, [k]: v ? 'key' : 'plan' } }) }
+  const save = async (v: string | null) => { const bad = await bridge.setKey(k, v); if (bad) return toast(bad, true); setKey(''); toast(v ? 'Key saved, encrypted by your computer.' : 'Key removed.'); put({ auth: { ...s.auth, [k]: v || k === 'claude' ? 'key' : 'plan' } }) }
   return <section class="agent"><h3><AgentTag k={k} /></h3>
     <p class={a.found && !a.tooOld ? '' : 'bad'}>{a.found ? (a.tooOld ? `Version ${a.version} is too old. Vain needs ${a.tooOld} or newer.` : `Version ${a.version}`) : (a.error ?? 'Not found on this computer.')}{a.path && <span class="hint mono"> {a.path}</span>}</p>
-    {a.found && <p>{a.signedIn === undefined ? 'Checking the sign-in' : a.signedIn ? `Signed in: ${a.account}` : 'Not signed in'}</p>}
+    {a.found && k !== 'claude' && <p>{a.signedIn === undefined ? 'Checking the sign-in' : a.signedIn ? `Signed in: ${a.account}` : 'Not signed in'}</p>}
     {a.envKey && !byKey && <p class="hint">An API key is set in your computer's environment. {AGENT[k]} may bill that key instead of your plan.</p>}
-    <fieldset><legend>Pay with</legend>
+    {k === 'claude' ? <>
+      <p>{a.hasKey ? 'Pays with the API key saved on this computer, encrypted.' : a.envKey ? "Pays with the API key or cloud provider set in your computer's environment." : 'Needs an API key. Anthropic does not let other apps use a Claude plan.'}</p>
+      <p class="hint">Create a key in the <Out to="https://platform.claude.com/settings/keys">Claude Console</Out>. Max, Ultra and Team plans include <Out to="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers">monthly API credits</Out> that can pay for it.</p>
+      <p class="hint">The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm. <Out to="https://code.claude.com/docs/en/legal-and-compliance">Anthropic's terms</Out> apply to it.</p></>
+    : <fieldset><legend>Pay with</legend>
       <label class="option"><input type="radio" name={`auth-${k}`} checked={!byKey} onChange={() => put({ auth: { ...s.auth, [k]: 'plan' } })} /><span><b>{AGENT[k]}'s own sign-in</b> <span class="hint">Your plan or account. Vain never reads it.</span></span></label>
-      <label class="option"><input type="radio" name={`auth-${k}`} checked={byKey} onChange={() => put({ auth: { ...s.auth, [k]: 'key' } })} /><span><b>An API key</b> <span class="hint">{a.hasKey ? 'Saved on this computer, encrypted.' : 'None saved.'}</span></span></label></fieldset>
+      <label class="option"><input type="radio" name={`auth-${k}`} checked={byKey} onChange={() => put({ auth: { ...s.auth, [k]: 'key' } })} /><span><b>An API key</b> <span class="hint">{a.hasKey ? 'Saved on this computer, encrypted.' : 'None saved.'}</span></span></label></fieldset>}
     {byKey && <div class="finish"><input type="password" autocomplete="off" aria-label={`API key for ${AGENT[k]}`} placeholder={a.hasKey ? 'Paste a new key to replace it' : 'Paste your API key'} value={key} onInput={(e) => setKey(e.currentTarget.value)} /><Button kind="go" disabled={!key.trim()} onClick={() => void save(key)}>Save key</Button>{a.hasKey && <Button kind="line" onClick={() => void save(null)}>Remove</Button>}</div>}
-    <div class="acts">{a.found && <Button kind="line" onClick={() => void signIn(k)}>{a.signedIn ? 'Sign in again' : 'Sign in'}</Button>}<Button kind="line" onClick={async () => { const p = await attempt(() => bridge.pickFile()); if (p) put({ paths: { ...s.paths, [k]: p } }) }}>Choose program</Button>{s.paths[k] && <Button kind="line" onClick={() => { const { [k]: _, ...paths } = s.paths; put({ paths }) }}>Find it automatically</Button>}</div>
+    <div class="acts">{a.found && k !== 'claude' && <Button kind="line" onClick={() => void signIn(k)}>{a.signedIn ? 'Sign in again' : 'Sign in'}</Button>}<Button kind="line" onClick={async () => { const p = await attempt(() => bridge.pickFile()); if (p) put({ paths: { ...s.paths, [k]: p } }) }}>Choose program</Button>{s.paths[k] && <Button kind="line" onClick={() => { const { [k]: _, ...paths } = s.paths; put({ paths }) }}>Find it automatically</Button>}</div>
   </section>
 }

@@ -15,7 +15,7 @@ It answers three complaints: wasted tokens, unexplained crashes and hangs, and s
 - **Conversation (middle):** the selected agent's messages and steps. Approvals and stop notices dock above the message box while other agents keep working.
 - **Live activity (right):** Subagents, Processes, Context, Changes. Each number is a tab.
 - **New session:** task, folder, agent, how commands are approved, and the setup step. As you type, vain lists the skills and MCP servers it will load, why, and what they cost, with a switch for each.
-- **Settings:** agent sign-in and API keys, loop limit, token limit, each saving on or off.
+- **Settings:** Codex sign-in and API keys, loop limit, token limit, each saving on or off.
 
 Rules: dark and light themes with text contrast of at least 4.5:1; every control works from the keyboard with a visible focus ring; state is never shown by color alone; nothing moves under reduced motion; no invented numbers. A figure vain estimates is marked "about", and one it does not know is left out.
 
@@ -35,7 +35,7 @@ Electron window (Preact) <-IPC-> Electron main <-local socket-> background servi
 
 ## Agents
 
-**Claude Code** is the person's own unmodified install, driven through Anthropic's Agent SDK (`pathToClaudeCodeExecutable`). The SDK's bundled copy is never shipped.
+**Claude Code** is the person's own unmodified install, driven through Anthropic's Agent SDK (`pathToClaudeCodeExecutable`). Neither the SDK nor its bundled copy of Claude Code is shipped. The app downloads the exact SDK release it was built against from Anthropic's npm package, checks its sha512 fingerprint, and keeps it in the data folder. Claude runs on an API key or a cloud provider only, because Anthropic does not let other apps use a person's plan without approval. A plan token in the environment is removed.
 
 **Codex** is the person's own install, driven through `codex app-server`.
 
@@ -114,6 +114,6 @@ Output is untrusted. It is rendered as text with a small Markdown subset built a
 
 ## Open points
 
-- Confirm with Anthropic that driving a person's own signed-in Claude Code this way is allowed before a public release. Their SDK page asks apps to use API keys unless approved.
+- Ask Anthropic for approval to offer Claude plan sign-in, and for a word on downloading the SDK at first use. Until then Claude needs an API key.
 - Blood is pre-alpha; vain pins 0.0.27.
 - Licence MIT. No usage tracking.

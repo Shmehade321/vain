@@ -6,7 +6,7 @@ import { type Choice, pick } from '../shared/picker.ts'
 import type { RepoInfo } from '../shared/protocol.ts'
 import { Button, Switch } from './bits.tsx'
 import { signIn } from './dock.tsx'
-import { AGENT, app, attempt, bridge, call, set } from './store.ts'
+import { AGENT, app, attempt, bridge, call, PROGRAM, set } from './store.ts'
 
 const kept = { text: '' }
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
@@ -61,8 +61,9 @@ export function NewSession() {
       <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
     </div>
     {problem && <div class="card bad" role="alert"><p>{problem}</p><div class="acts"><Button kind="line" onClick={() => setLook((n) => n + 1)}>Check again</Button></div></div>}
-    {info && !info.found && <div class="card need"><h3>Vain cannot find {AGENT[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
-    {info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
+    {info && !info.found && <div class="card need"><h3>Vain cannot find {PROGRAM[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
+    {agent === 'claude' && info?.found && !info.hasKey && !info.envKey && <div class="card need"><h3>Claude needs an API key</h3><p>Anthropic does not let other apps use a Claude plan. Max, Ultra and Team plans include monthly API credits that can pay for a key.</p><div class="acts"><Button kind="go" onClick={() => set({ view: { at: 'settings' } })}>Add a key in Settings</Button></div></div>}
+    {agent === 'codex' && info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
     {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}</p>}
     {repo && repo.brings[agent].what.length > 0 && <section class="card need"><h3>This repository brings its own {AGENT[agent]} settings</h3><p>They can run programs without asking you. Allow them only if you trust the people who wrote them.</p>
       <div class="proof">{repo.brings[agent].what.map((b) => <div key={b.file}><span class="mono">{b.file}</span><span>{b.does}</span></div>)}</div>
