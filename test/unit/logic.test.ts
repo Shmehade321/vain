@@ -58,6 +58,12 @@ describe('choosing tools', () => {
     const names = (t: string) => pick(t, [...kit, ...more]).filter((k) => k.on).map((k) => k.name)
     expect(names('Fix the total in cart.js, then run npm test to check it')).toEqual([]); expect(names('run a compliance check')).toEqual(['legal:compliance-check']); expect(names('take a screenshot in the browser')).toEqual(['playwright', 'chrome-devtools'])
   })
+  test('one skill of a plugin does not bring the others', () => {
+    const more: Choice[] = [['superpowers:systematic-debugging', 'Use when a test fails'], ['superpowers:brainstorming', 'Use before creative work'], ['chisle:chisle-audit', 'Audit a comment or line in src'], ['docs', 'Write a doc, comment or guide in npm projects']].map(([name, desc]) => ({ id: 'z:' + name, kind: 'skill', name: name!, desc: desc! }))
+    const names = (t: string) => pick(t, more).filter((k) => k.on).map((k) => k.name)
+    expect(names('Use superpowers:systematic-debugging on the cart')).toEqual(['superpowers:systematic-debugging']); expect(names('Use superpowers for the cart')).toEqual(['superpowers:systematic-debugging', 'superpowers:brainstorming'])
+    expect(names('Add the comment "// checked" as the last line of src/cart.js, then run npm test')).toEqual([]); expect(names('update the docs')).toEqual(['docs'])
+  })
   test('whole words only', () => { expect(on('enter the contest')).toEqual([]) })
   test('one weak word in a description is not enough', () => { expect(on('customer page title typo').includes('invoice-pdf')).toBe(false) })
   test('the person wins', () => {

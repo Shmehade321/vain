@@ -134,7 +134,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
-    if (i.status === 'declined') { host.itemDone(agent, i.id, refused.delete(i.id) ? { ok: false, refused: true } : { ok: false, res: 'Stopped before it ran' }); return }
+    if (i.status === 'declined') { host.itemDone(agent, i.id, refused.delete(i.id) ? { ok: false, refused: true } : { ok: false, unrun: true, res: 'Stopped before it ran' }); return }
     if (i.type === 'fileChange' && i.status === 'completed') for (const c of i.changes) {
       const file = path.relative(o.dir, path.resolve(o.dir, c.path))
       if (file.startsWith('..')) continue

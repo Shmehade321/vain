@@ -47,10 +47,10 @@ export const Timeline = memo(({ s, now, view, step, open, pick }: { s: SessionSt
           <span class="line" aria-hidden="true" style={{ left: `${from}%`, width: `${Math.max(0, end - from)}%` }} />
           {list.map((i, n) => {
             const x = at(i.t), w = at(i.end ?? (live(a) ? now : i.t)) - x, h = height(i.sent ?? 0)
-            const label = `${stepLabel(i)}${cost(i)}${i.refused ? ', refused by you' : i.ok === false ? `, failed: ${i.res ?? ''}` : i.end === undefined ? ', running' : ''}`
+            const label = `${stepLabel(i)}${cost(i)}${i.refused ? ', refused by you' : i.unrun ? ', stopped before it ran' : i.ok === false ? `, failed: ${i.res ?? ''}` : i.end === undefined ? ', running' : ''}`
             return <button type="button" key={i.id} class={`block ${i.id === step && on ? 'sel' : ''}`} style={{ left: `min(${x}%, 100% - 7px)`, width: `${w}%` }} tabIndex={n === (sel < 0 ? list.length - 1 : sel) ? 0 : -1} aria-label={`${a.name}: ${label}`} title={label} aria-pressed={i.id === step && on} onClick={() => pick(a.id, i.id)} onKeyDown={move}>
               {i.raw ? <span class="ghost" style={{ height: Math.max(0, height(i.raw) - h) }} /> : null}
-              <span class={i.end === undefined && live(a) ? 'breathe' : ''} style={{ height: h, background: i.refused ? 'var(--mute)' : i.ok === false ? 'var(--bad)' : COL[i.cat] }} />
+              <span class={i.end === undefined && live(a) ? 'breathe' : ''} style={{ height: h, background: i.refused || i.unrun ? 'var(--mute)' : i.ok === false ? 'var(--bad)' : COL[i.cat] }} />
             </button>
           })}
         </div>

@@ -54,7 +54,7 @@ describe('real Codex', () => {
 
   it('does not call a step refused when the question went away by a pause', async () => {
     const id = await begin((b) => (outs(b) ? { text: 'ok' } : { tools: [run('touch asked')] })); await until(() => s(id).asks[0], 'the question')
-    m.pause(id); const i = await until(() => main(id).items.find((x) => x.verb === 'Ran' && x.end), 'the step to end'); expect(i.ok).toBe(false); expect(i.refused).toBeUndefined()
+    m.pause(id); const i = await until(() => main(id).items.find((x) => x.verb === 'Ran' && x.end), 'the step to end'); expect(i).toMatchObject({ ok: false, unrun: true }); expect(i.refused).toBeUndefined()
   })
 
   it('undoes only what is not committed, and can commit work that takes back a commit', async () => {
