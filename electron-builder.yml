@@ -14,13 +14,16 @@ electronFuses:
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
 mac:
+  icon: assets/icon.icns
   category: public.app-category.developer-tools
   identity: "-" # Signed for this computer only, until the project has a certificate
   hardenedRuntime: false
   target: [{ target: dmg, arch: [arm64, x64] }, { target: zip, arch: [arm64, x64] }]
 win:
+  icon: assets/icon.ico
   target: [{ target: nsis, arch: [x64, arm64] }]
 nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, deleteAppDataOnUninstall: false }
 linux:
+  icon: assets/icons
   category: Development
   target: [{ target: AppImage, arch: [x64] }]

@@ -14,6 +14,7 @@ await Promise.all([
   build({ ...shared, entryPoints: ['src/ui/main.tsx'], outfile: 'dist/ui/main.js', platform: 'browser', format: 'iife', target: 'chrome140', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.woff2': 'file' }, assetNames: '[name]' }),
 ])
 fs.copyFileSync('src/ui/index.html', 'dist/ui/index.html')
+for (const [from, to] of [['icons/256x256.png', 'icon.png'], ['icon-mac.png', 'icon-mac.png']]) fs.copyFileSync(path.join('assets', from), path.join('dist/app', to))
 if (fs.existsSync('trimmer/bin')) for (const f of fs.readdirSync('trimmer/bin')) fs.copyFileSync(path.join('trimmer/bin', f), path.join('dist/service', f))
 // The licences of what is bundled travel with the app.
 const packages = ['preact', '@fontsource-variable/geist-mono', '@fontsource-variable/instrument-sans', '@anthropic-ai/claude-agent-sdk']

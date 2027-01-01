@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'preact/hooks'
 import { ago, plural } from '../shared/format.ts'
 import { CODE_NAME, group, type Group, running, statusLine } from '../shared/state.ts'
-import { Button, Glyph, INK, sessionGlyph } from './bits.tsx'
+import { Button, Glyph, Mark, INK, sessionGlyph } from './bits.tsx'
 import { AGENT, app, flipTheme, set, shown } from './store.ts'
 
 const NAMES: Record<Group, string> = { needs: 'Needs you', working: 'Working', ready: 'Ready to review' }
@@ -11,7 +11,7 @@ export function Sidebar({ now }: { now: number }) {
   const list = q ? all.filter(({ s }) => `${s.title} ${s.repoName} ${s.branch} ${AGENT[s.agent]}`.toLowerCase().includes(q)) : all
   const procs = (id: string) => app.procs.filter((p) => p.session === id && p.state === 'running').length
   return <nav class="side" aria-label="Sessions">
-    <div class="top"><h1>vain</h1>
+    <div class="top"><h1><Mark size={20} />vain</h1>
       <Button class="icon" aria-label={app.theme === 'dark' ? 'Use light theme' : 'Use dark theme'} title={app.theme === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={flipTheme}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" /></svg></Button>
       <Button kind="go" aria-current={app.view.at === 'new' ? 'page' : undefined} onClick={() => set({ view: { at: 'new' } })}>New session</Button></div>
     {all.length > 3 && <input type="text" aria-label="Filter sessions" placeholder="Filter sessions" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />}

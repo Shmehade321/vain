@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" width="96" height="96" alt="">
+
 # vain
 
 Run several coding agents at once, see what each one is doing, and find out why when one stops.

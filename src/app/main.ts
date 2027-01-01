@@ -13,6 +13,7 @@ declare const __VERSION__: string
 const dir = privateDir(dataDir()), root = path.join(__dirname, '..')
 app.setPath('userData', path.join(dir, 'window'))
 app.setName('vain')
+app.setAppUserModelId('io.github.shmehade321.vain') // Windows shows vain's name and icon on notifications and the taskbar by this.
 
 let win: BrowserWindow | undefined, client: Client | undefined, link: Link = { state: 'connecting' }, quitting = false
 const keys = new Keys(dir), themeFile = path.join(dir, 'theme')
@@ -60,7 +61,7 @@ function notify(p: Push) {
 function open() {
   const dark = readTheme() === 'dark'
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 420, minHeight: 560, show: false, title: 'vain', backgroundColor: dark ? '#0f1618' : '#e6ecec',
+    width: 1440, height: 900, minWidth: 420, minHeight: 560, show: false, ...(process.platform === 'darwin' ? {} : { icon: path.join(__dirname, 'icon.png') }), title: 'vain', backgroundColor: dark ? '#0f1618' : '#e6ecec',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, spellcheck: false },
   })
   const page = pathToFileURL(path.join(root, 'ui', 'index.html')).href
@@ -109,6 +110,7 @@ else {
   app.on('activate', () => { if (!win) open() })
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false))
+    if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, 'icon-mac.png')) // The packaged app has its own.
     menu(); open(); void attach()
   })
 }

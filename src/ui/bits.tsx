@@ -1,3 +1,4 @@
+import { ARMS } from './mark.ts'
 import type { ComponentChildren, JSX } from 'preact'
 import { memo } from 'preact/compat'
 import { bridge } from './store.ts'
@@ -13,6 +14,9 @@ export const AGENT_STATE: Record<AgentCode, string> = { work: 'working', held: '
 export const COL: Record<Cat, string> = { files: 'var(--files)', out: 'var(--out)', chat: 'var(--chat)' }
 export const Glyph = ({ g, size = 12 }: { g: G; size?: number }) => <svg class="glyph" aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={INK[g]} stroke-width="2.4"><path d={PATH[g]} /></svg>
 
+const ARM = ['currentColor', 'var(--files)', 'var(--out)', 'var(--need)']
+/** Vain's own sign, without the tile of the app icon, in the colors of the theme. */
+export const Mark = ({ size }: { size: number }) => <svg class="mark" aria-hidden="true" width={size} height={size} viewBox="13 14 74 74">{ARMS.map((d, i) => <path key={d} d={d} fill={ARM[i]} stroke={ARM[i]} stroke-width="1.6" stroke-linejoin="round" />)}</svg>
 export const Button = ({ kind = 'plain', ...p }: { kind?: 'plain' | 'go' | 'quiet' | 'line' } & JSX.IntrinsicElements['button']) => <button type="button" {...p} class={`b ${kind} ${typeof p.class === 'string' ? p.class : ''}`} />
 export const Switch = ({ on, name, note, extra, flip, off }: { on: boolean; name: string; note?: ComponentChildren; extra?: string; flip: () => void; off?: boolean }) => (
   <button type="button" class="switch" role="switch" aria-checked={on} disabled={off} onClick={flip}>

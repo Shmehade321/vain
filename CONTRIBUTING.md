@@ -35,3 +35,5 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.27 only to change the t
 - Every stop has a cause, evidence and something to do next.
 - Text has a contrast of at least 4.5:1, and every control works from the keyboard. The end-to-end tests check both.
 - A new way to save tokens needs a benchmark result before it is on by default in a release.
+
+The app icon is drawn in `src/ui/mark.ts` and `scripts/icon.mjs`. `pnpm icon` writes it in every format; commit the files in `assets`.

@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks'
 import { plural } from '../shared/format.ts'
 import { CODE_NAME, sessionCode, type SessionState } from '../shared/state.ts'
 import { Activity, quietFor } from './activity.tsx'
-import { Button, INK, sessionGlyph } from './bits.tsx'
+import { Button, INK, Mark, sessionGlyph } from './bits.tsx'
 import { Dock } from './dock.tsx'
 import { NewSession } from './new-session.tsx'
 import { Settings } from './settings.tsx'
@@ -39,7 +39,7 @@ export function App() {
   useApp()
   const s = app.view.at === 'session' ? app.sessions.get(app.view.id) : undefined, now = useNow()
   const l = app.link
-  if (!app.loaded) return <div class="blank" role="status">{l.state === 'failed' ? <div class="card bad"><h3>Vain could not start its background service</h3><p>{l.message}</p><div class="acts"><Button kind="go" onClick={() => void bridge.restart()}>Try again</Button></div></div> : l.state === 'old' ? <Old working={l.working} must /> : <p>Connecting</p>}</div>
+  if (!app.loaded) return <div class="blank" role="status"><div><Mark size={56} />{l.state === 'failed' ? <div class="card bad"><h3>Vain could not start its background service</h3><p>{l.message}</p><div class="acts"><Button kind="go" onClick={() => void bridge.restart()}>Try again</Button></div></div> : l.state === 'old' ? <Old working={l.working} must /> : <p>Connecting</p>}</div></div>
   return <div class="app">
     {l.state === 'connecting' && <div class="banner" role="status">Reconnecting to vain's background service. Your work is saved.</div>}
     {l.state === 'old' && <div class="banner"><Old working={l.working} must={false} /></div>}
