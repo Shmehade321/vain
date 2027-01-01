@@ -1,6 +1,6 @@
 # Changes
 
-## 0.1.0-beta.1 (not released yet)
+## 0.1.0-beta.1
 
 The first public beta. Run Claude, Codex and Google Antigravity side by side, see what each one is doing, and find out why when one stops.
 

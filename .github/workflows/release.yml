@@ -1,0 +1,38 @@
+# Puts the installers of a finished Check run on main into a draft release. Publishing the draft is a person's step.
+name: Draft release
+on:
+  workflow_dispatch:
+    inputs:
+      run: { description: Number of the finished Check run on main, required: true, type: string }
+permissions: { contents: write, actions: read }
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ inputs.run }}" }
+    steps:
+      # Only files that passed every check, and were built from main, may be offered.
+      - id: run
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::Give the number of a run"; exit 1; }
+          read -r path event branch result sha < <(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '[.path, .event, .head_branch, .conclusion, .head_sha] | join(" ")')
+          [ "$path $event $branch $result" = ".github/workflows/check.yml push main success" ] || { echo "::error::Not a finished Check run on main: $path $event $branch $result"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with: { ref: "${{ steps.run.outputs.sha }}", persist-credentials: false }
+      - name: Make the draft
+        env: { SHA: "${{ steps.run.outputs.sha }}" }
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh run download "$RUN" -n vain-macOS -D built/mac
+          gh run download "$RUN" -n vain-Windows -D built/win
+          mkdir files
+          cp built/mac/release/*.dmg built/win/release/*.exe files/
+          for f in files/*; do case "$f" in *"-$version-"*|*" $version"*) ;; *) echo "::error::$f is not version $version"; exit 1 ;; esac; done
+          [ "$(ls files/*-mac-arm64.dmg files/*-mac-x64.dmg files/*.exe | wc -l)" -ge 3 ]
+          (cd files && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          awk -v v="## $version" 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          [ -s notes.md ]
+          case "$version" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "v$version" files/* --draft $pre --target "$SHA" --title "vain $version" --notes-file notes.md
