@@ -48,7 +48,7 @@ function Procs({ id, procs, now }: { id: string; procs: Proc[]; now: number }) {
     {procs.map((p) => {
       const on = p.state === 'running', g = on ? 'work' : p.ok === false ? 'err' : p.ok ? 'done' : 'off'
       return <section class="row" key={p.id}><div><Glyph g={g} /><h3 class="mono">{p.command}</h3><span class="num">{clock((p.until ?? now) - p.since)}</span></div>
-        <div class="sub"><span>{on ? `${p.kind === 'server' ? 'Tool server, ' : ''}${p.cpu !== undefined && app.platform !== 'win32' ? `${p.cpu}% CPU, ` : ''}${bytes(p.memory ?? 0)}` : p.ok === false ? 'Ended with an error' : p.ok ? 'Finished' : 'Ended'}</span>
+        <div class="sub"><span>{on ? `${p.kind === 'server' ? 'Tool server, ' : p.kind === 'helper' ? 'Started by the agent program itself, ' : ''}${p.cpu !== undefined && app.platform !== 'win32' ? `${p.cpu}% CPU, ` : ''}${bytes(p.memory ?? 0)}` : p.ok === false ? 'Ended with an error' : p.ok ? 'Finished' : 'Ended'}</span>
           {p.hasLog && <Button aria-expanded={log[p.id] !== undefined} aria-label={`Log of ${p.command}`} onClick={() => { if (log[p.id] === undefined) void load(p); else setLog(({ [p.id]: _, ...rest }) => rest) }}>Log</Button>}
           {on && <Button aria-label={`Stop ${p.command}`} onClick={() => void attempt(() => call('proc.stop', { id, proc: p.id }))}>Stop</Button>}</div>
         {log[p.id] !== undefined && <pre tabIndex={0} class="code scroll" aria-label={`Log of ${p.command}`}>{log[p.id]}</pre>}</section>
@@ -78,7 +78,7 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
 const MARK = { added: 'New', changed: '', deleted: 'Deleted', renamed: 'Renamed' }
 function Changes({ s }: { s: SessionState }) {
   const [files, setFiles] = useState<FileDiff[]>(), [message, setMessage] = useState(s.title.replace(/…$/, '')), [sure, setSure] = useState<string>(), [busy, setBusy] = useState(false), [include, setInclude] = useState<string[]>([])
-  useEffect(() => { let on = true; const t = setTimeout(() => void attempt(async () => { const f = await call('session.changes', { id: s.id }); if (on) setFiles(f) }), files ? 400 : 0); return () => { on = false; clearTimeout(t) } }, [s.id, s.snapshot.n])
+  useEffect(() => { let on = true; const t = setTimeout(() => void attempt(async () => { const f = await call('session.changes', { id: s.id }); if (on) setFiles(f) }), files ? 400 : 0); return () => { on = false; clearTimeout(t) } }, [s.id, s.snapshot.n, s.committed])
   const skipped = s.snapshot.skipped ?? [], some = !!files && (files.length > 0 || skipped.length > 0)
   const c = sessionCode(s), idle = c === 'ready' || c === 'stopped' || c === 'failed'
   const archive = async (force: boolean) => { setBusy(true); try { await call('session.archive', { id: s.id, force }); toast('Archived. The branch is still in your repository.') } catch (e) { if ((e as { code: string }).code === 'uncommitted') setSure((e as Error).message); else toast((e as Error).message, true) } setBusy(false) }

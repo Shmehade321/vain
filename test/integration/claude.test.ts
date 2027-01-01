@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { inspect, loginEnv } from '../../src/service/find.ts'
+import { direct, inspect, loginEnv } from '../../src/service/find.ts'
 import { all } from '../../src/service/procs.ts'
 import { Manager } from '../../src/service/manager.ts'
 import { Store } from '../../src/service/store.ts'
@@ -118,6 +119,23 @@ describe('real Claude Code', () => {
     const id = await begin(() => ({ text: 'ok' }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'deploy', why: '' })) }); await finished(id)
     const all = JSON.stringify(api.reqs[0]); expect(all).toContain('SKILLTEXT-deploy'); expect(all).not.toContain('SKILLTEXT-write-docs')
     m.setKit(id, 'skill:write-docs', true); await m.send(id, 'main', 'again'); await until(() => api.reqs.length > 1 && sessionCode(s(id)) === 'ready', 'the second turn'); expect(JSON.stringify(api.reqs.at(-1))).toContain('SKILLTEXT-write-docs')
+  })
+
+  it('leaves out the skills of plugins too, and keeps the ones that come with Claude Code', async () => {
+    const at = path.join(w.base, 'market'), demo = path.join(at, 'plugins/demo'), put = (f: string, v: string) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v) }
+    put(path.join(at, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'mkt', owner: { name: 'T' }, plugins: [{ name: 'demo', source: './plugins/demo' }] }))
+    put(path.join(demo, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'demo', version: '1.0.0' }))
+    for (const n of ['one', 'two']) put(path.join(demo, 'skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: PLUGTEXT-${n}\n---\nBODY-${n}`)
+    const claude = direct(m.agents[0]!.path!, await loginEnv())
+    for (const a of [['marketplace', 'add', at], ['install', 'demo@mkt']]) execFileSync(claude.cmd, [...claude.args, 'plugin', ...a], { env: await loginEnv(), stdio: 'pipe' })
+    const c = await m.catalog(w.repo, 'claude'); expect(c.kit.map((k) => k.id).sort()).toEqual(['skill:demo:one', 'skill:demo:two'])
+    const id = await begin((b) => (results(b) ? { text: 'ok' } : { tools: [{ name: 'Skill', input: { skill: 'demo:two' } }] }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'demo:one', why: '' })) }); await finished(id)
+    const all = api.reqs.map((r) => JSON.stringify(r)).join(); expect(all).toMatch(/- code-review: /)
+    expect(all).toContain('PLUGTEXT-one'); expect(all).not.toContain('PLUGTEXT-two'); expect(all).not.toContain('BODY-two')
+    // Also when Claude Code does not say which skills it has, and for subagents, which do not follow the list.
+    api.reqs.length = 0; (m as unknown as { skills: () => Promise<undefined> }).skills = async () => undefined
+    const other = await begin((b) => (results(b) ? { text: 'ok' } : { tools: [{ name: 'Skill', input: { skill: 'demo:two' } }] }), { kit: c.kit.map((k) => ({ ...k, on: false, why: '' })) }); await finished(other)
+    expect(lastText(api.reqs.at(-1))).toContain('left this skill out'); expect(JSON.stringify(api.reqs)).not.toContain('BODY-two')
   })
 
   it('keeps the API key off the disk', async () => {

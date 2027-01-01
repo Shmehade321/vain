@@ -43,3 +43,10 @@ test('steps keep their start time and gain an end', () => {
   const s = play({ type: 'item', agent: 'main', item: { id: 'i', kind: 'tool', verb: 'Ran', text: 'ls', cat: 'out' } }, { type: 'itemDone', agent: 'main', id: 'i', patch: { ok: true, sent: 5 } })
   expect(s.agents[0]!.items[0]).toMatchObject({ t: 1000, end: 2000, ok: true, sent: 5 })
 })
+test('stopping a held agent leaves only its undo, until the files are put back or committed', () => {
+  const stop = { cause: 'loop', head: 'Loop', text: 'x', proof: [{ a: '1', b: '2' }], actions: ['redirect', 'continue', 'undo'] } as const
+  const held = play({ type: 'edit', agent: 'main', edit: { path: 'a', before: null, after: 'x' } }, { type: 'stop', agent: 'main', stop: { ...stop, proof: [...stop.proof], actions: [...stop.actions] } }, { type: 'agentState', agent: 'main', code: 'stopped' })
+  expect(held.agents[0]!.stop).toMatchObject({ head: 'Stopped', actions: ['undo'] })
+  for (const e of [{ type: 'undone', agent: 'main' }, { type: 'committed', commit: 'c' }] as const) expect(reduce(held, { ...e, seq: 9, t: 9 }).agents[0]!.stop).toBeUndefined()
+  expect(play({ type: 'stop', agent: 'main', stop: { ...stop, proof: [], actions: ['redirect', 'continue'] } }, { type: 'agentState', agent: 'main', code: 'stopped' }).agents[0]!.stop).toBeUndefined()
+})

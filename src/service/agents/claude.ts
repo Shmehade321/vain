@@ -53,6 +53,27 @@ function textOf(r: unknown): string {
   return r === undefined || r === null ? '' : String(r)
 }
 
+/** Asks Claude Code which skills it has, its own included. Nothing is sent to a model. */
+export async function claudeSkills(program: string, env: Record<string, string>, cwd: string, trust: boolean): Promise<string[]> {
+  const d = direct(program, env)
+  let child: ChildProcess | undefined, end = () => {}, late: NodeJS.Timeout | undefined
+  const q = query({
+    prompt: (async function* (): AsyncGenerator<SDKUserMessage> { await new Promise<void>((r) => { end = r }) })(),
+    options: {
+      cwd, env, pathToClaudeCodeExecutable: program, executable: 'node', settingSources: trust ? ['user', 'project', 'local'] : ['user'], settings: { disableAllHooks: true }, settingsDelivery: 'initialize', mcpServers: {}, strictMcpConfig: true,
+      spawnClaudeCodeProcess: (s) => { child = spawn(d.cmd, [...d.args, ...(s.args[0] === program ? s.args.slice(1) : s.args)], { cwd: s.cwd, env: s.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }); child.on('error', () => {}); return child as unknown as ReturnType<NonNullable<Options['spawnClaudeCodeProcess']>> },
+    },
+  })
+  try {
+    const u = await Promise.race([q.getContextUsage(), new Promise<never>((_, no) => { late = setTimeout(() => no(new Error('Claude Code did not answer in 15 seconds')), 15_000) })])
+    if (!u.skills) throw new Error('Claude Code did not name its skills')
+    return u.skills.skillFrontmatter.map((x) => x.name)
+  } finally {
+    clearTimeout(late); end()
+    if (child?.pid && child.exitCode === null && child.signalCode === null) await endTree(child.pid)
+  }
+}
+
 export function startClaude(o: RunOptions, host: Host): Run {
   const names = new Map<string, string>(), byTool = new Map<string, string>(), working = new Set<string>(['main'])
   const open = new Map<string, { agent: string; step: Step }>()
@@ -95,6 +116,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
     key: str(i.command) || `${tool} ${JSON.stringify(i).slice(0, 2_000)}`,
   })
 
+  /** The program itself cannot turn off a skill of a plugin, and a subagent does not follow the list. */
+  const skills = o.kit.filter((k) => k.kind === 'skill'), left = new Set(skills.filter((k) => !k.on).map((k) => k.name))
   const pre: HookCallback = async (x, _id, { signal }) => {
     if (x.hook_event_name !== 'PreToolUse') return {}
     const agent = agentOf(x), i = (x.tool_input ?? {}) as Input
@@ -104,6 +127,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
     busy(agent)
     host.item(agent, { id: s.id, kind: 'tool', ...d, text: reveal(d.text) })
     open.set(s.id, { agent, step: s })
+    const skill = x.tool_name === 'Skill' ? str(i.skill).replace(/^\//, '') : ''
+    if (skill && left.has(skill)) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The person left this skill out of the session. Go on without it.' } }
     const v = await host.before(s)
     await gate(agent, signal)
     if (v.deny !== undefined) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: v.deny } }
@@ -149,7 +174,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     }
     if (tool === 'ExitPlanMode') {
       const a = await host.ask({ agent, kind: 'plan', title: 'Approve this plan?', body: str(i.plan), canAlways: false })
-      if (!a.allow) refused.add(c.toolUseID)
+      if (!a.allow && a.person) refused.add(c.toolUseID)
       return a.allow ? { behavior: 'allow', updatedInput: i } : { behavior: 'deny', message: a.text || 'The person wants to change the plan. Ask what to change.' }
     }
     const command = tool === 'Bash' || tool === 'PowerShell'
@@ -159,12 +184,12 @@ export function startClaude(o: RunOptions, host: Host): Run {
       body: reveal(command ? str(i.command) : JSON.stringify(i, null, 2)), reason: c.blockedPath && !inside(o.dir, path.resolve(o.dir, c.blockedPath)) ? `It reaches outside the session folder: ${c.blockedPath}` : (str(i.description) || c.description),
       canAlways: suggestions.length > 0, risky: c.defaultToNo,
     })
-    if (!a.allow) refused.add(c.toolUseID)
+    if (!a.allow && a.person) refused.add(c.toolUseID)
     if (!a.allow) return { behavior: 'deny', message: a.text || 'The person refused this. Do not try it another way; continue without it or explain what you need.' }
     return { behavior: 'allow', updatedInput: i, ...(a.always ? { updatedPermissions: suggestions.map((u): PermissionUpdate => ({ ...u, destination: 'session' })) } : {}) }
   }
 
-  const off = Object.fromEntries(o.kit.filter((k) => k.kind === 'skill' && !k.on).map((k) => [k.name, 'off' as const]))
+  const off = Object.fromEntries([...left].map((n) => [n, 'off' as const]))
   const d = direct(o.program, o.env), written = o.trust ? '' : instructions(o.root)
   const options: Options = {
     cwd: o.dir, env: { ...o.env, ...(o.key ? { ANTHROPIC_API_KEY: o.key } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: 'vain' },
@@ -173,6 +198,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     systemPrompt: { type: 'preset', preset: 'claude_code', ...(written ? { append: `The repository's own instructions (CLAUDE.md):\n\n${written}` } : {}) },
     settingSources: o.trust ? ['user', 'project', 'local'] : ['user'], projectConfigRoot: o.root,
     additionalDirectories: [o.outputs], permissionMode: 'default', canUseTool,
+    ...(o.others ? { skills: [...skills.filter((k) => k.on).map((k) => k.name), ...o.others] } : {}),
     settings: { skillOverrides: off }, settingsDelivery: 'initialize',
     mcpServers: Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && k.on && o.servers[k.id]).map((k) => [k.name, o.servers[k.id]])) as Options['mcpServers'], strictMcpConfig: true, mcpServersDelivery: 'initialize',
     ...(o.approvals === 'sandbox' ? { sandbox: { enabled: true, autoAllowBashIfSandboxed: true, failIfUnavailable: true } } : {}),
