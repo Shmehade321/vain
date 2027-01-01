@@ -1,6 +1,6 @@
 {
   "name": "vain",
-  "version": "0.1.0-preview.1",
+  "version": "0.1.0-beta.1",
   "description": "Run several coding agents at once, with less wasted context and clear reasons when one stops.",
   "license": "MIT",
   "type": "module",

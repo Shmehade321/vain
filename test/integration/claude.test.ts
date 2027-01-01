@@ -36,6 +36,7 @@ const approve = (id: string) => { const t = setInterval(() => { const st = m.sto
 
 describe('real Claude Code', () => {
   it('runs a turn: commands, edits, trimming, snapshot, usage', async () => {
+    m.settings = { ...m.settings, savings: { ...m.settings.savings, trim: true } }
     const id = await begin((b) => [{ text: 'Looking.', tools: [sh('seq 1 9000')] }, { tools: [{ name: 'Write', input: { file_path: path.join(s(id).dir, 'new.js'), content: 'hi\n' } }] }][results(b)] ?? { text: 'All **done**' }, { approvals: 'ask' })
     const stop = approve(id); await finished(id); stop()
     const [user, say, cmd, wrote, end] = main(id).items

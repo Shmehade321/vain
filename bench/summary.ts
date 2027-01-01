@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const SAVINGS = ['pick', 'trim', 'loop']
+/** These change what an agent gets to know, so they need proof before they may be on by default. Holding a stuck agent only asks the person. */
+export const PROVE = ['pick', 'trim']
 const TASKS = 30, RUNS = 3
 
 /** Changes with the code that decides what a saving does, so an old result cannot approve new behaviour. */
@@ -13,7 +15,7 @@ export function code(root = path.join(import.meta.dirname, '..')): string {
   return h.digest('hex').slice(0, 12)
 }
 
-export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
+export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; /** What the tokens were spent on, before weighting. */ usage?: { input: number; cacheWrite: number; cacheRead: number; output: number }; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
 export interface Line { passed: number; before: number; of: number; fewer: number; ok: boolean; agents: string[] }
 export function read(dir: string): Row[] {
   if (!fs.existsSync(dir)) return []

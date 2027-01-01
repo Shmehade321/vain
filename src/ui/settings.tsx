@@ -8,7 +8,7 @@ import { signIn } from './dock.tsx'
 import { AGENT, app, attempt, bridge, call, saveSettings, toast } from './store.ts'
 
 declare const __BENCH__: Record<string, { passed: number; before: number; of: number; fewer: number }>
-const measured = (k: string) => { const r = __BENCH__[k]; return k === 'handover' ? 'Only a suggestion' : r ? `${r.fewer}% fewer tokens, ${r.passed} of ${r.of} tasks passed (${r.before} without)` : 'Not benchmarked yet' }
+const measured = (k: string) => { const r = __BENCH__[k]; return k === 'handover' ? 'Only a suggestion' : k === 'loop' && !r ? 'Asks you first' : r ? `${r.fewer}% fewer tokens, ${r.passed} of ${r.of} tasks passed (${r.before} without)` : 'Experimental' }
 const SAVING: [keyof Savings, string, string][] = [
   ['pick', 'Choose tools for each task', 'Leaves out skills and tool servers the task does not mention.'],
   ['trim', 'Trim long command output', 'Keeps the start, the end and every error. The complete output stays available.'],
@@ -21,7 +21,7 @@ export function Settings() {
     <h2 class="big">Settings</h2>
     {app.agents.map((a) => <Agent key={a.kind} a={a} s={s} put={put} />)}
     <div class="acts"><Button kind="line" onClick={() => void attempt(async () => { await call('agents.refresh', {}); toast('Looked again.') })}>Look for the programs again</Button></div>
-    <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'None of these is benchmarked yet, so vain does not claim a number.'} Changes apply when an agent starts next.</p>
+    <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'In our first 16 longer test sessions these saved very little, so vain promises no number and leaves the experimental ones off.'} Changes apply when an agent starts next.</p>
       {SAVING.map(([k, n, note]) => <Switch key={k} on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />)}</section>
     <section><h3>Limits</h3>
       <Num label="Hold after this many identical failures" value={s.loopCount} min={2} max={20} set={(loopCount) => put({ loopCount })} />

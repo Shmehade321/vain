@@ -92,7 +92,7 @@ test('terminal codes are removed and hidden characters shown', () => {
 })
 test('settings survive anything', () => {
   for (const x of [null, 5, 'a', [], { loopCount: 'x', savings: 3, recents: 7 }]) expect(clean(x)).toEqual(DEFAULTS)
-  expect(clean({ loopCount: 0, budget: 1e99, savings: { trim: false } })).toMatchObject({ loopCount: 2, budget: 10_000_000, savings: { trim: false, pick: true } })
+  expect(clean({ loopCount: 0, budget: 1e99, savings: { trim: true } })).toMatchObject({ loopCount: 2, budget: 10_000_000, savings: { trim: true, pick: false, loop: true } })
 })
 test('a tool server is known by what the list of programs shows', () => {
   expect(launched('Yours: npx -y @playwright/mcp@latest --port 1')).toBe('@playwright/mcp@latest --port 1'); expect(launched('npx.cmd some-server')).toBe('some-server'); expect(launched('node /x/npx-thing.js')).toBe('node /x/npx-thing.js')

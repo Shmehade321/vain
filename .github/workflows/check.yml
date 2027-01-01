@@ -86,3 +86,24 @@ jobs:
             test-results/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The Intel app is made on an Apple Silicon machine, so it has to prove itself on a real Intel one.
+  intel:
+    needs: test
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - uses: actions/download-artifact@v7
+        with: { name: vain-macOS, path: built }
+      - name: Run a session in the packaged Intel app
+        run: |
+          mkdir -p release/mac
+          ditto -x -k built/release/*-mac-x64.zip release/mac
+          test "$(lipo -archs release/mac/vain.app/Contents/MacOS/vain)" = x86_64
+          node --import tsx test/package.ts

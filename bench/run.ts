@@ -38,7 +38,7 @@ export function savingsFor(name: string): Savings {
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** The agent program's own count when it gave one. Otherwise the sum of what each agent reported. */
-const used = (s: SessionState) => { const e = s.agents[0]!.usage.exact; return e ? weighted(e) : s.agents.reduce((n, a) => n + weighted(a.usage), 0) }
+const kinds = (s: SessionState) => { const all = s.agents[0]!.usage.exact ? [s.agents[0]!.usage.exact] : s.agents.map((a) => a.usage), sum = (k: 'input' | 'cacheWrite' | 'cacheRead' | 'output') => all.reduce((n, u) => n + u[k], 0); return { input: sum('input'), cacheWrite: sum('cacheWrite'), cacheRead: sum('cacheRead'), output: sum('output') } }
 
 /** Does what a person who always takes the first suggestion would do. */
 export async function attend(m: Manager, id: string, deadline: number): Promise<{ note?: string; holds: number }> {
@@ -73,7 +73,7 @@ export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeo
     const { id } = await m.create({ repo, prompt: p.task.prompt, agent: p.agent, model: p.model, approvals: 'ask', setup: { copy: [], command: '' }, kit: [...ours, ...kit.filter((k) => !isOurs(k)).map((k) => ({ ...k, on: false, why: 'Benchmark' }))], remember: {} })
     const { note, holds } = await attend(m, id, began + p.minutes * 60_000)
     const s = m.store.sessions.get(id)!, r = check(p.task, s.dir, path.join(work, 'hidden')), cause = s.agents[0]!.stop?.cause
-    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(used(s)), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined }
+    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(weighted(kinds(s))), usage: kinds(s), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined }
   } finally { await m.close(); await wait(200); fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }
 

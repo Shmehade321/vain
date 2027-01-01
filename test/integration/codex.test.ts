@@ -120,7 +120,7 @@ describe('real Codex', () => {
     if (process.platform !== 'win32') { fs.symlinkSync('../../shared/team-near', path.join(w.repo, '.agents/skills/team-near')); fs.symlinkSync(path.join(w.repo, 'shared/team-far'), path.join(w.repo, '.agents/skills/team-far')); execFileSync('git', ['add', 'shared', '.agents/skills/team-near', '.agents/skills/team-far'], { cwd: w.repo }) }
     // The draft is not committed, so the agent's copy does not have it. That must not get in the way.
     execFileSync('git', ['add', '.agents/skills/team-deploy', '.agents/skills/team-docs'], { cwd: w.repo }); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'skills'], { cwd: w.repo })
-    const c = await m.catalog(w.repo, 'codex'); expect(c.kit.map((k) => k.id)).toEqual(expect.arrayContaining(['skill:team-deploy', 'skill:team-docs']))
+    const c = await m.catalog(w.repo, 'codex'); expect(c.kit.map((k) => k.id)).toEqual(expect.arrayContaining(['skill:team-deploy', 'skill:team-docs', ...(process.platform === 'win32' ? [] : ['skill:team-near', 'skill:team-far'])]))
     const id = await begin(() => ({ text: 'ok' }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'team-deploy', why: '' })) }); await finished(id)
     const said = JSON.stringify(api.reqs[0]); expect(said).toContain('team-deploy/SKILL.md'); for (const n of ['team-docs', 'team-near', 'team-far']) expect(said).not.toContain(`${n}/SKILL.md`); expect(said).not.toContain('write-docs/SKILL.md')
   })
