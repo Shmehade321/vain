@@ -33,7 +33,8 @@ export const taken = (by: Record<string, Counts> = {}) => Object.values(by).redu
 /** What a session used, by model. The agent program's own count wins where it has given one. */
 export function usedBy(s: Pick<SessionState, 'agents'>): Record<string, Counts> {
   const main = s.agents[0]!, out: Record<string, Counts> = {}
-  if (main.usage.exactBy) return merge(main.usage.exactBy, main.usage.since)
+  // Another program of the same session, such as a second look, has a count of its own.
+  if (main.usage.exactBy) return s.agents.reduce((n, a) => merge(n, a.usage.exactBy && merge(a.usage.exactBy, a.usage.since)), {} as Record<string, Counts>)
   for (const a of s.agents) for (const [m, c] of Object.entries(a.usage.by ?? { '': a.usage })) out[m] = add(out[m], c)
   return out
 }

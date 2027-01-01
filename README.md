@@ -14,7 +14,7 @@ Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](ht
 
 - **Shows every agent on one timeline.** Taller blocks used more tokens, dashed outlines were trimmed, red failed.
 - **Shows what is running.** Subagents, dev servers, test runs and tool servers, with their load, their log and a Stop button.
-- **Starts small (experimental, off at first).** A session begins on a cheaper setting. For Codex this needs an API key or a start you name. When the agent says it is finished, vain runs your test command. Only if that fails does your own model go on, in the same conversation. What your tests do not cover, this does not notice.
+- **Starts small (experimental, off at first).** A session begins on a cheaper setting. For Codex this needs an API key or a start you name. When the agent says it is finished, vain runs your test command. If that fails, your own model goes on in the same conversation. If it passes, your own model reads the request and the changes once, and takes over only if it finds a mistake. Neither catches everything.
 - **Loads only what a task needs (experimental, off at first).** As you type, vain picks the skills and tool servers your words mention and tells you why. You can switch any of them. Antigravity always loads everything it has.
 - **Trims long command output (experimental, off at first).** The start, the end and every error stay. The agent can open the complete output, and so can you.
 - **Holds an agent that goes in circles.** After the same failure three times, vain pauses it before it spends more. Continue, redirect it, or undo its edits. Other agents keep working.

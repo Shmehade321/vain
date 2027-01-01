@@ -1,3 +1,4 @@
+import { Fragment } from 'preact'
 import { AgentTag } from './icons.tsx'
 import { useState } from 'preact/hooks'
 import type { AgentKind } from '../shared/events.ts'
@@ -23,7 +24,7 @@ export function Settings() {
     {app.agents.map((a) => <Agent key={a.kind} a={a} s={s} put={put} />)}
     <div class="acts"><Button kind="line" onClick={() => void attempt(async () => { await call('agents.refresh', {}); toast('Looked again.') })}>Look for the programs again</Button></div>
     <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'Starting small cut the price by 64% in six Codex test pairs, but one task failed, and it saved almost nothing on a ChatGPT plan. Choosing tools and trimming saved very little in our first 16 longer test sessions. So vain promises no number and leaves the experimental ones off.'} Changes apply when an agent starts next.</p>
-      {SAVING.map(([k, n, note]) => <Switch key={k} on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />)}
+      {SAVING.map(([k, n, note]) => <Fragment key={k}><Switch on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />{k === 'step' && s.savings.step && <Switch on={s.look} name="Let your own model look once before it finishes" note="When your tests pass, your model reads only the request and the changes. If it finds a mistake, it takes over." extra="Not measured yet" flip={() => put({ look: !s.look })} />}</Fragment>)}
       {s.savings.step && (['claude', 'codex'] as const).map((k) => <label class="field" key={k}><span>Start {AGENT[k]} on</span><input type="text" value={s.starts[k] ?? ''} placeholder={k === 'claude' ? 'Your model at low effort' : s.auth.codex === 'key' ? 'gpt-6.2-sol, when your model is GPT Astra' : 'Nothing smaller'} onChange={(e) => put({ starts: { ...s.starts, [k]: e.currentTarget.value } })} /><span class="hint">A model, an effort, or both, such as {k === 'claude' ? 'sonnet low' : 'gpt-6.2-sol high'}.{k === 'codex' && s.auth.codex === 'plan' ? ' A ChatGPT plan allows about as many messages with GPT-6.2 Sol as with GPT-6.3 Astra, so that start saves nothing on a plan.' : ''}</span></label>)}</section>
     <section><h3>Limits</h3>
       <Num label="Hold after this many identical failures" value={s.loopCount} min={2} max={20} set={(loopCount) => put({ loopCount })} />

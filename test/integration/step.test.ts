@@ -23,7 +23,7 @@ async function open(agent: 'claude' | 'codex', starts = agent === 'codex' ? 'gpt
   Object.assign(process.env, e)
   if (agent === 'codex') fs.writeFileSync(path.join(w.home, '.codex/config.toml'), `model = "gpt-6.3-astra"\nmodel_reasoning_effort = "high"\nmodel_provider = "stub"\n[model_providers.stub]\nname = "stub"\nbase_url = "${api.url}"\nenv_key = "STUB_KEY"\nwire_api = "responses"\nrequest_max_retries = 1\nstream_max_retries = 1\n`)
   await loginEnv(true); m = new Manager(new Store(w.data), () => {}, 400); m.agents = [await inspect(agent, undefined, false)]
-  m.settings = { ...m.settings, starts: starts ? { [agent]: starts } : {}, savings: { ...m.settings.savings, step: true } }
+  m.settings = { ...m.settings, look: false, starts: starts ? { [agent]: starts } : {}, savings: { ...m.settings.savings, step: true } }
 }
 const s = (id: string) => m.store.sessions.get(id)!
 const main = (id: string) => s(id).agents[0]!
@@ -79,6 +79,22 @@ describe.each(['claude', 'codex'] as const)('starting small with real %s', (agen
     const b = await begin(agent, ok, { model }); await finished(b); expect(how(api.reqs.at(-1))).toBe(agent === 'claude' ? 'claude-sonnet-5-6 low' : 'gpt-6.1-sol low')
     await m.up(b); await m.send(b, 'main', 'Go on'); await until(() => api.reqs.length > 2, 'the next turn'); await finished(b); expect(how(api.reqs.at(-1))).toBe(FULL)
   }, 60_000)
+  it('asks the person\'s model for one short look when the check passes, and moves up when it finds something', async () => {
+    await open(agent); m.settings.look = true
+    const looks = (b: any) => JSON.stringify(b.messages ?? b.input).includes('Another agent says it has finished')
+    const id = await begin(agent, (b) => { const t = JSON.stringify(b.messages ?? b.input); return looks(b) ? { text: 'cart.js ignores LOOKSAYS discounts' } : t.includes('echo right2') || (t.includes('echo right') && !t.includes('LOOKSAYS')) ? { text: 'done' } : { tools: [write(agent, t.includes('LOOKSAYS') ? 'right2' : 'right')] } }, { model }); await finished(id)
+    const asked = api.reqs.filter(looks); expect(asked).toHaveLength(1); expect(how(asked[0])).toBe(FULL)
+    const q = JSON.stringify(asked[0].messages ?? asked[0].input); expect(q).toContain('MAINTASK'); expect(q).toContain('+right'); expect(q).not.toContain('echo right')
+    expect(api.reqs.map(how)).toEqual([SMALL, SMALL, FULL, FULL, FULL]); expect(checks(id)).toEqual(['Passed', 'Passed']); expect(s(id).level).toMatchObject({ up: true })
+    const by = usedBy(s(id)); expect(Object.values(by).reduce((n, u) => n + u.output, 0)).toBe(100)
+    expect(s(id).agents.find((a) => a.name === 'Second look')).toMatchObject({ code: 'done', now: 'Found something' })
+  }, 60_000)
+  it('stays small when the second look finds nothing', async () => {
+    await open(agent); m.settings.look = true
+    const id = await begin(agent, (b) => { const t = JSON.stringify(b.messages ?? b.input); return t.includes('Another agent says') ? { text: 'OK.' } : t.includes('echo right') ? { text: 'done' } : { tools: [write(agent, 'right')] } }, { model }); await finished(id)
+    expect(api.reqs.map(how)).toEqual([SMALL, SMALL, FULL]); expect(s(id).level).toMatchObject({ up: false })
+    expect(Object.values(usedBy(s(id))).reduce((n, u) => n + u.output, 0)).toBe(60)
+  }, 60_000)
 })
 it('does not choose a smaller start for Codex on a plan', async () => {
   await open('codex', ''); const id = await begin('codex', () => ({ text: 'ok' })); await finished(id); expect(how(api.reqs[0])).toBe('gpt-6.3-astra high'); expect(s(id).level).toBeUndefined()
@@ -89,4 +105,17 @@ it('stops a check that is still running, with the session', async () => {
   await until(() => main(id).items.some((i) => i.verb === 'Checked with'), 'the check'); clearInterval(t); expect(sessionCode(s(id))).toBe('work')
   await m.stopAgent(id, 'main'); expect(sessionCode(s(id))).toBe('stopped')
   await until(() => checks(id)[0] === 'Cut off', 'the check to end'); expect(s(id).level!.up).toBe(false)
+}, 60_000)
+it('can stop only the second look, or the whole session during it', async () => {
+  await open('claude'); m.settings.look = true
+  const slow: Script = async (b) => { const t = JSON.stringify(b.messages); if (t.includes('Another agent says')) { await new Promise((go) => setTimeout(go, 20_000)); return { text: 'OK' } } return t.includes('echo right') ? { text: 'done' } : { tools: [write('claude', 'right')] } }
+  const during = async () => {
+    const id = await begin('claude', slow), t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
+    await until(() => s(id).agents.some((a) => a.name === 'Second look'), 'the look'); clearInterval(t)
+    return { id, look: () => s(id).agents.find((a) => a.name === 'Second look')! }
+  }
+  const a = await during(); await expect(m.send(a.id, a.look().id, 'hello')).rejects.toThrow('takes no messages')
+  await m.stopAgent(a.id, a.look().id); await finished(a.id); expect(a.look().code).toBe('stopped')
+  const b = await during(); await m.stopAgent(b.id, 'main'); expect(sessionCode(s(b.id))).toBe('stopped'); await new Promise((go) => setTimeout(go, 500))
+  expect(sessionCode(s(b.id))).toBe('stopped'); expect(b.look().code).toBe('stopped'); expect(s(b.id).level!.up).toBe(false)
 }, 60_000)

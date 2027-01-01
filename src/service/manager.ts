@@ -23,6 +23,7 @@ import { inside } from './paths.ts'
 import { brought, covers } from './trust.ts'
 import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
+import { found, look, question, verdict } from './review.ts'
 import { failed, inconclusive, looped } from './step.ts'
 import { loadSdk } from './sdk.ts'
 import type { Store } from './store.ts'
@@ -68,7 +69,7 @@ interface Live {
   setup?: number
   skipSetup?: boolean
   /** The check that runs now. */
-  check?: { pid?: number }
+  check?: { pid?: number; look?: { stop(): Promise<boolean> } }
   /** The state of the files the last check looked at. */
   checked?: string
 }
@@ -254,6 +255,13 @@ export class Manager {
     l.starting = true
     try { await this.launch(id, l, turn, mine) } catch (e) { if (mine()) throw e } finally { if (mine()) l.starting = false }
   }
+  /** What a program of this session is started with. Each call has its own mark in `env`, so that its processes can be found. */
+  private async options(s: SessionState, program: string) {
+    const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
+    const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(program, env, s.repo) : undefined
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(s.id), program, env: { ...env, VAIN_RUN: randomBytes(6).toString('hex') }, key: this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined, model: s.model, step: this.step(s), approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    return { o, found, servers }
+  }
   /** `mine` turns false when the person stops, archives or restarts meanwhile. Check it after every wait. */
   private async launch(id: string, l: Live, turn: number, mine: () => boolean): Promise<void> {
     const old = l.run
@@ -275,14 +283,11 @@ export class Manager {
       if (!mine()) return
       return this.fail(id, { cause: 'network', head: "Vain could not get Anthropic's Agent SDK", text: 'Claude needs it. Vain downloads it from registry.npmjs.org once. Check your connection, then resume.', proof: [{ a: 'It said', b: oneLine([(e as Error).message, ((e as Error).cause as Error | undefined)?.message].filter(Boolean).join(': '), 300) }], actions: ['resume'] })
     }
-    const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
-    const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(info.path, env, s.repo) : undefined
+    const { o, found, servers } = await this.options(s, info.path)
     if (!mine()) return
     // Paused while the settings were read: wait again before anything can use tokens.
     if (l.paused) return this.launch(id, l, turn, mine)
-    const token = randomBytes(6).toString('hex')
-    l.runs.push(token)
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, step: this.step(s), approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    l.runs.push(o.env.VAIN_RUN!)
     const gone = s.agent === 'claude' && found ? s.kit.filter((k) => k.kind === 'mcp' && k.on && !servers[k.id]) : []
     if (gone.length) {
       this.emit(id, { type: 'kit', kit: s.kit.map((k) => (gone.includes(k) ? { ...k, on: false, why: 'Not loaded: it was changed or removed since you turned it on' } : k)) })
@@ -419,6 +424,7 @@ export class Manager {
   private async uncheck(l: Live): Promise<boolean> {
     const c = l.check
     l.check = undefined
+    if (c?.look) return c.look.stop()
     return c?.pid === undefined || endTree(c.pid)
   }
   /** Runs the person's check once the agent says it is finished. It costs no tokens unless it fails. */
@@ -443,10 +449,38 @@ export class Manager {
     while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
     if (!mine()) return
     l.checked = files
-    if (ok) return finish()
+    if (ok) return s.level!.up || !this.settings.look ? finish() : this.look(id, l, me, mine, finish)
     if (inconclusive(r)) { this.note(id, `The check "${command}" could not finish, so nothing tested this work.`); return finish() }
     if (s.level!.up) { this.note(id, `The check "${command}" still fails with the stronger setting. If it failed before this session too, change or clear the check command for this folder, because each failure costs a second pass.`); return finish() }
     await this.up(id, failed(command, out), 'The check failed')
+  }
+  /** The person's own model looks at the changes once, in a short conversation of its own. Tests miss what nobody wrote a test for. */
+  private async look(id: string, l: Live, me: NonNullable<Live['check']>, mine: () => boolean, finish: () => void) {
+    const s = this.state(id), program = this.agents.find((a) => a.kind === s.agent)?.path
+    if (!program) return finish()
+    const files = await this.changes(id), { o } = await this.options(s, program)
+    while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
+    if (!mine()) return
+    // Nothing changed, so there is nothing to look at.
+    if (!files.length) return finish()
+    l.runs.push(o.env.VAIN_RUN!)
+    const agent = `look-${Date.now()}`, asked = s.agents[0]!.items.filter((i) => i.kind === 'user').map((i) => i.text)
+    this.emit(id, { type: 'agent', id: agent, name: 'Second look', parent: 'main' })
+    this.emit(id, { type: 'now', agent, now: 'Reading the changes' })
+    const over = (code: 'done' | 'stopped', now: string) => { if (this.live.get(id) === l && this.agent(id, agent).code !== 'stopped') this.emit(id, { type: 'agentState', agent, code, now }) }
+    const one = look(START[s.agent], { ...o, model: s.level!.full.model ?? s.model, step: undefined, resume: undefined, used: {}, approvals: 'ask', kit: s.kit.map((k) => ({ ...k, on: false })), trimOver: 0 }, question(asked, files), { pid: (pid) => { me.pid = pid }, usage: (usage) => { if (this.live.get(id) === l) this.emit(id, { type: 'usage', agent, usage }) } })
+    me.look = one
+    const answer = await one.answer
+    me.look = undefined; me.pid = undefined
+    await one.stop()
+    if (answer) this.emit(id, { type: 'item', agent, item: { id: `${agent}-says`, kind: 'say', text: answer, cat: 'chat', sent: estimate(answer), end: Date.now() } })
+    const wrong = answer === undefined ? '' : verdict(answer)
+    over(answer === undefined ? 'stopped' : 'done', answer === undefined ? 'Gave no answer' : wrong ? 'Found something' : 'Found nothing wrong')
+    while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
+    if (!mine()) return
+    if (answer === undefined) this.note(id, 'The second look gave no answer, so only the tests checked this work.')
+    if (!wrong) return finish()
+    await this.up(id, found(wrong), 'A second look found something')
   }
   /** Goes on with the person's own model and effort. The same conversation continues. */
   async up(id: string, words?: string, why = 'You asked for it') {
@@ -539,7 +573,7 @@ export class Manager {
       else { const w = this.waiting(l); if (w) l.run.send(w) }
       return { how: 'Sent' }
     }
-    if (!l.run) throw new UserError(`${a.name} is not running. Send the message to the main agent instead.`, 'norun')
+    if (!l.run || agent.startsWith('look-')) throw new UserError(`${a.name} ${l.run ? 'takes no messages' : 'is not running'}. Send the message to the main agent instead.`, 'norun')
     const item = this.say(l, agent, words), how = l.run.tell(agent, words)
     l.unsent = l.unsent.filter((u) => u.id !== item)
     this.emit(id, { type: 'itemDone', agent, id: item, patch: { unsent: false, res: how === 'next step' ? 'Arrives after its current step' : how === 'main' ? 'Sent through the main agent' : undefined } })
@@ -580,7 +614,8 @@ export class Manager {
     l.waits.get(agent)?.({ deny: 'The person stopped this agent.' }); l.waits.delete(agent)
     this.unask(id, agent, 'The agent was stopped')
     if (agent !== 'main') {
-      await l.run?.stopAgent(agent)
+      if (agent.startsWith('look-')) await l.check?.look?.stop()
+      else await l.run?.stopAgent(agent)
       if (this.agent(id, agent).code !== 'stopped') this.emit(id, { type: 'agentState', agent, code: 'stopped', now: 'Stopped by you' })
       this.calm(id, agent)
       return

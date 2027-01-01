@@ -23,6 +23,7 @@ const HELP = `Usage: pnpm bench --agent claude|codex --model NAME [options]
 
   --savings LIST   none, all, pick, trim, loop, step. Separate with commas. Default: none,all
                    "step" starts small and moves up when npm test fails. Name another start like this: "step=sonnet low"
+                   "nolook" and "nolook=sonnet low" do the same without the second look at the changes
   --runs N         how often each task is run. Default: 3
   --tasks LIST     only these tasks. "long" means the four longer ones, which are not part of the thirty
   --max N          stop after N cost-weighted tokens in this go. Default: 3000000
@@ -34,13 +35,15 @@ Agents run commands without asking you, in temporary folders but on this compute
 Use a computer or container where that is fine.`
 
 export function savingsFor(name: string): Savings {
-  const start = name.startsWith('step=')
-  if (start && !rung(name.slice(5))) throw new Error('Name a model or an effort after "step=".')
+  const [kind, from] = name.split('='), start = kind === 'step' || kind === 'nolook'
+  if (from !== undefined && !(start && rung(from))) throw new Error('Name a model or an effort after "step=" or "nolook=".')
   if (!start && name !== 'none' && name !== 'all' && !SAVINGS.includes(name)) throw new Error(`There is no saving called "${name}".`)
   const on = (k: string) => name === 'all' || name === k || (start && k === 'step')
   // Suggesting a new conversation needs a person to accept it, so it never happens here.
   return { pick: on('pick'), trim: on('trim'), loop: on('loop'), handover: false, step: on('step') }
 }
+/** Which hidden checks failed, so that a failure can be understood later. */
+export const missed = (out: string) => out.split('\n').filter((l) => /^\s*(✖|not ok|\w*Error\b|[+-] )/.test(l)).slice(0, 12).join('\n').slice(0, 1_500) || out.slice(-600)
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** Does what a person who always takes the first suggestion would do. */
@@ -67,7 +70,7 @@ export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeo
   fs.mkdirSync(repo); make(p.task, repo)
   const m = new Manager(new Store(path.join(work, 'data')), () => {}, 5_000)
   try {
-    m.agents = [info]; m.settings = { ...DEFAULTS, savings: savingsFor(p.savings), starts: p.savings.startsWith('step=') ? { [p.agent]: p.savings.slice(5) } : {} }
+    m.agents = [info]; m.settings = { ...DEFAULTS, savings: savingsFor(p.savings), look: !p.savings.startsWith('nolook'), starts: p.savings.includes('=') ? { [p.agent]: p.savings.split('=')[1]! } : {} }
     // The person's own skills and servers are off in every run. Only the benchmark's own set differs.
     const mine = new Set([...SKILLS.map((n) => `skill:${n}`), 'tracker'])
     const isOurs = (k: { id: string; name: string; kind: string }) => mine.has(k.kind === 'mcp' ? k.name : k.id)
@@ -76,7 +79,7 @@ export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeo
     const { id } = await m.create({ repo, prompt: p.task.prompt, agent: p.agent, model: p.model, approvals: 'ask', setup: { copy: [], command: '' }, check: 'npm test', kit: [...ours, ...kit.filter((k) => !isOurs(k)).map((k) => ({ ...k, on: false, why: 'Benchmark' }))], remember: {} })
     const { note, holds } = await attend(m, id, began + p.minutes * 60_000)
     const s = m.store.sessions.get(id)!, r = check(p.task, s.dir, path.join(work, 'hidden')), cause = s.agents[0]!.stop?.cause
-    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(spent(usedBy(s))), usage: Object.values(usedBy(s)).reduce((n, u) => add(n, u)), by: usedBy(s), level: s.level && (s.level.up ? 'up' : 'small'), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined, plan: m.limits.find((l) => l.agent === p.agent)?.percent }
+    return { agent: p.agent, model: p.model, version: info.version, task: p.task.id, run: p.run, savings: p.savings, pass: r.pass, tokens: Math.round(spent(usedBy(s))), usage: Object.values(usedBy(s)).reduce((n, u) => add(n, u)), by: usedBy(s), why: r.pass ? undefined : missed(r.out), look: s.agents.find((a) => a.name === 'Second look')?.now, level: s.level && (s.level.up ? 'up' : 'small'), seconds: Math.round((Date.now() - began) / 1000), holds, note, fault: cause && ['signedout', 'limit', 'network', 'start'].includes(cause) ? note : undefined, plan: m.limits.find((l) => l.agent === p.agent)?.percent }
   } finally { await m.close(); await wait(200); fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }
 
@@ -102,7 +105,7 @@ async function main() {
   for (const [i, p] of plans.entries()) {
     const { fault, plan, ...row } = await once(p, base, info)
     sum += row.tokens
-    console.log(`${i + 1}/${plans.length} ${p.task.id} #${p.run} ${p.savings}: ${row.pass ? 'pass' : 'FAIL'}, ${tokens(row.tokens)}${row.level === 'up' ? ', moved up' : ''}${plan === undefined ? '' : `, limit ${plan}% used`}${row.note ? `, ${row.note}` : ''}`)
+    console.log(`${i + 1}/${plans.length} ${p.task.id} #${p.run} ${p.savings}: ${row.pass ? 'pass' : 'FAIL'}, ${tokens(row.tokens)}${row.level === 'up' ? ', moved up' : ''}${row.look ? `, second look: ${row.look.toLowerCase()}` : ''}${plan === undefined ? '' : `, limit ${plan}% used`}${row.note ? `, ${row.note}` : ''}`)
     // A run the agent never had a fair chance at says nothing about vain, so it is not kept.
     if (fault) { console.log(`Stopped: ${fault}. Start the same command again to go on.`); process.exitCode = 1; break }
     fs.appendFileSync(file, JSON.stringify({ ...row, code: now }) + '\n')

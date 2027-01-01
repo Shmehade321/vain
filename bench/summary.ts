@@ -12,11 +12,11 @@ const TASKS = 30, RUNS = 3
 /** Changes with the code that decides what a saving does, so an old result cannot approve new behaviour. */
 export function code(root = path.join(import.meta.dirname, '..')): string {
   const h = createHash('sha256')
-  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/shared/models.ts', 'src/service/step.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+  for (const f of ['src/shared/picker.ts', 'src/shared/settings.ts', 'src/shared/models.ts', 'src/service/step.ts', 'src/service/review.ts', 'src/service/trim.ts', 'src/service/detector.ts', 'src/service/catalog.ts', 'trimmer/trim.blood', 'bench/tasks.ts', 'bench/fixture.ts']) h.update(fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
   return h.digest('hex').slice(0, 12)
 }
 
-export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; /** What the tokens were spent on, before weighting. */ usage?: { input: number; cacheWrite: number; cacheRead: number; output: number }; by?: Record<string, Counts>; /** Where a session that started small ended. */ level?: 'small' | 'up'; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
+export interface Row { agent: 'claude' | 'codex'; model?: string; version?: string; task: string; run: number; savings: string; pass: boolean; tokens: number; /** What the tokens were spent on, before weighting. */ usage?: { input: number; cacheWrite: number; cacheRead: number; output: number }; by?: Record<string, Counts>; /** What the hidden tests said when they failed. */ why?: string; /** How the second look ended. */ look?: string; /** Where a session that started small ended. */ level?: 'small' | 'up'; seconds?: number; holds?: number; note?: string; /** Which version of the savings was measured. */ code?: string }
 export interface Line { passed: number; before: number; of: number; fewer: number; ok: boolean; agents: string[] }
 export function read(dir: string): Row[] {
   if (!fs.existsSync(dir)) return []
