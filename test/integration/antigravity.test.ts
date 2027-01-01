@@ -131,7 +131,7 @@ describe('real Antigravity', () => {
   it('tries a step of a subagent again when the answer comes after Antigravity stopped waiting', async () => {
     const id = await begin((b) => (isSub(b) ? (got(b) ? { text: 'sub gave up' } : { tools: [shell(js("console.log('late')"))] }) : has(b, 'has now allowed') ? (JSON.stringify(b.contents.at(-1)).includes('functionResponse') ? { text: 'made up for it' } : { tools: [shell(js("console.log('late')"))] }) : got(b) ? { text: 'waiting' } : { tools: [sub('Scout', 'SUBTASK look')] }))
     const a = await ask(id); await until(() => s(id).agents[1]!.items.find((i) => i.verb === 'Ran')?.end, 'the end of the wait', 75_000); await until(() => main(id).code === 'done', 'the end of the turn')
-    expect(s(id).agents[1]!.items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false, unrun: true }); expect(s(id).asks.map((x) => x.id)).toEqual([a.id])
+    expect(s(id).agents[1]!.items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false, unrun: true }); expect(s(id).asks).toMatchObject([{ id: a.id, note: expect.stringContaining('stopped waiting') }])
     m.answer(id, a.id, 'allow'); await until(() => main(id).items.at(-1)!.text === 'made up for it', 'the second try'); expect(s(id).asks).toEqual([]); expect(main(id).items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: true })
   }, 120_000)
 

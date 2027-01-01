@@ -336,6 +336,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     if (yes !== 'late') return yes
     if (old || silent(agent)) return undefined
     cards.set(what, card)
+    host.askNote(id, 'Antigravity stopped waiting and went on without this. If you allow it, vain asks Antigravity to try again.')
     host.item(agent, { id: `late-${id}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Antigravity stopped waiting for your answer and went on without this step. You can still answer. If you allow the step, vain asks Antigravity to do it again.' })
     void card.answer.then((y) => {
       const again = !card.live
@@ -398,7 +399,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       if (v.deny !== undefined) { await say(v.deny); return false }
       const free = own(o.dir, file) || v.allow || always.has(`edit ${file}`)
       if (!free) {
-        const a = await host.ask({ agent, kind: 'tool', title: inside(o.dir, file) ? 'Change settings that programs obey?' : 'Change files outside the session folder?', body: reveal(file), canAlways: true })
+        const a = await host.ask({ agent, step: id, kind: 'tool', title: inside(o.dir, file) ? 'Change settings that programs obey?' : 'Change files outside the session folder?', body: reveal(file), canAlways: true })
         if (!a.allow) { if (!a.person) return undefined; await say(a.text?.trim() && `I refused that change. ${a.text.trim()}`); return false }
         if (a.always) always.add(`edit ${file}`)
       }
@@ -408,7 +409,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     const command = name === 'run_command', d = describe(name, i, o.dir, str(t.title)), key = command ? `run ${str(i.CommandLine)}` : name === 'call_mcp_tool' ? `mcp ${str(i.ServerName)} ${str(i.ToolName)}` : `${name} ${JSON.stringify(i)}`
     // Antigravity offers only a single yes, so vain remembers the exact command.
     if (again || always.has(key)) return true
-    const a = await host.ask({ agent, kind: command ? 'command' : 'tool', title: command ? 'Run this command?' : `Allow "${d.verb} ${oneLine(reveal(d.text), 80)}"?`, body: reveal(command ? str(i.CommandLine) : JSON.stringify(i, null, 2)), reason: reveal(oneLine(str(i.toolSummary))) || undefined, canAlways: true })
+    const a = await host.ask({ agent, step: id, kind: command ? 'command' : 'tool', title: command ? 'Run this command?' : `Allow "${d.verb} ${oneLine(reveal(d.text), 80)}"?`, body: reveal(command ? str(i.CommandLine) : JSON.stringify(i, null, 2)), reason: reveal(oneLine(str(i.toolSummary))) || undefined, canAlways: true })
     if (!a.allow) { if (!a.person) return undefined; await say(a.text?.trim() && `I refused that step. ${a.text.trim()}`); return false }
     if (a.always) always.add(key)
     return !silent(agent)

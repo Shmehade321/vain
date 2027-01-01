@@ -80,6 +80,9 @@ export interface Ask {
   reason?: string
   questions?: Question[]
   canAlways: boolean
+  /** The step it is about, and what changed about it while the question was open. */
+  step?: string
+  note?: string
   risky?: boolean
 }
 
@@ -112,6 +115,7 @@ export type Body =
   | { type: 'usage'; agent: string; usage: Usage }
   | { type: 'snapshot'; n: number; commit: string; files: number; plus: number; minus: number; /** New files vain leaves out until the person decides. */ skipped?: string[] }
   | { type: 'ask'; ask: Ask }
+  | { type: 'askNote'; id: string; note: string }
   | { type: 'answered'; id: string; answer: string }
   | { type: 'stop'; agent: string; stop: Stop }
   | { type: 'cleared'; agent: string; how: string }

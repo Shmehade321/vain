@@ -27,6 +27,7 @@ function AskCard({ s, ask, more }: { s: SessionState; ask: Ask; more: number }) 
     </> : <>
       {ask.kind === 'plan' ? <div class="plan scroll" tabIndex={0}><Markdown text={ask.body} /></div> : <pre tabIndex={0} class="code scroll" aria-label="What it wants to run">{ask.body}</pre>}
       {ask.reason && <p class="hint">{ask.reason}</p>}
+      {ask.note && <p role="status">{ask.note}</p>}
       <input type="text" class="why" aria-label="Message with your refusal" placeholder={ask.kind === 'plan' ? 'What should change?' : 'If you deny: say what to do instead (optional)'} value={note} onInput={(e) => setNote(e.currentTarget.value)} />
       <div class="acts">
         <Button kind={ask.risky ? 'line' : 'go'} disabled={!ready} onClick={() => reply('allow')}>{ask.kind === 'plan' ? 'Approve plan' : 'Allow once'}</Button>

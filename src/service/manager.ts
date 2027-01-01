@@ -334,6 +334,7 @@ export class Manager {
         l.asks.set(ask.id, resolve)
         emit({ type: 'ask', ask })
       }),
+      askNote: (step, note) => { if (mine()) for (const a of this.state(id).asks) if (a.step === step) emit({ type: 'askNote', id: a.id, note }) },
       unask: (agent) => { if (mine()) this.unask(id, agent, 'No longer needed') },
       had: async (file) => { try { return await l.snaps.had(file) } catch { return 'unknown' } },
       bg: (b) => { const was = l.bg.get(b.id); l.bg.set(b.id, { ...was, ...b, command: b.command || was?.command || '', log: b.log ?? was?.log, since: was?.since ?? Date.now(), until: b.state === 'exited' ? Date.now() : undefined }); void this.poll() },
