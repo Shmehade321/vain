@@ -1,6 +1,6 @@
 # Changes
 
-## 0.1.0-beta.1
+## 0.1.0-beta.2
 
 The first public beta. Run Claude, Codex and Google Antigravity side by side, see what each one is doing, and find out why when one stops.
 
@@ -15,7 +15,18 @@ The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm.
 
 ### Saving tokens
 
-Vain can choose the tools for each task and trim long command output. Both are experimental and off at first: in 16 longer test sessions all savings together saved 0.6% with Claude and 4.5% with Codex. Vain does hold an agent that repeats the same failure three times, and asks you how to go on.
+**Start small** begins a session on a cheaper model, for example Sonnet instead of Opus, or GPT-6.1 Terra instead of Astra. Vain then runs your test command. If it fails, your own model goes on in the same conversation. If it passes, your own model reads the changes once, and the cheaper one checks and fixes what it finds. It is experimental and off at first. Turn it on in Settings. It needs a folder with a test command, and it does not work with Antigravity.
+
+What we measured on four harder coding tasks:
+
+| | With your own model alone | Starting small | Saved |
+| --- | --- | --- | --- |
+| Claude, from Opus 5.6 | 12 of 12 sessions passed | 12 of 12 passed | 35% of the cost |
+| Codex on a ChatGPT Plus plan, from GPT-6.3 Astra | 8 of 8 passed | 4 of 4 passed | about 66% of the plan's limit |
+
+These are few runs on small test projects, made before the last fixes to this version. Large repositories are not tested, and your savings can be smaller. A cheaper model can also make mistakes that neither your tests nor the second look notice.
+
+Vain can also choose the tools for each task and trim long command output. Both are experimental and off at first: in 16 longer test sessions they saved 0.6% with Claude and 4.5% with Codex, which is within what chance can do. Vain does hold an agent that repeats the same failure three times, and asks you how to go on.
 
 ### Known limits
 

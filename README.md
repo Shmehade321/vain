@@ -71,6 +71,8 @@ macOS and Windows are the targets. Linux is used for development.
 
 So far there are 16 longer sessions, one per task and setting. All passed. With tool choice, trimming and holding on, Claude Code used 0.6% fewer cost-weighted tokens and Codex 4.5% fewer, which is within what chance can do.
 
+Starting small was tried on the four harder tasks. With Claude, 12 of 12 sessions passed with Opus alone and 12 of 12 starting on Sonnet, for 35% less cost. With Codex on a ChatGPT Plus plan, 4 of 4 passed starting on Terra, and they used about 66% less of the plan's limit than Astra alone. These are few runs on small projects, made before the last fixes, and large repositories are not tested.
+
 ```sh
 pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop,step        # shows the plan
 pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop,step --yes  # uses your key or plan
