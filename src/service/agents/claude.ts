@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
-import { query, type CanUseTool, type HookCallback, type Options, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, HookCallback, Options, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { direct } from '../find.ts'
 import { hashFile } from '../git.ts'
 import { inside, own } from '../paths.ts'
 import { endTree } from '../procs.ts'
+import { sdk } from '../sdk.ts'
 import { mayTrim, trim } from '../trim.ts'
 import { instructions } from '../trust.ts'
 import type { Host, Run, RunOptions, Step } from './types.ts'
@@ -53,11 +54,19 @@ function textOf(r: unknown): string {
   return r === undefined || r === null ? '' : String(r)
 }
 
+/** Makes sure that the API key pays. A token of a plan is left out, and a saved key goes before what the environment has. */
+export function billed(env: Record<string, string>, key?: string): Record<string, string> {
+  const { CLAUDE_CODE_OAUTH_TOKEN: _, ...rest } = env
+  if (!key) return rest
+  const { ANTHROPIC_AUTH_TOKEN: __, CLAUDE_CODE_USE_BEDROCK: ___, CLAUDE_CODE_USE_VERTEX: ____, CLAUDE_CODE_USE_FOUNDRY: _____, ...own } = rest
+  return { ...own, ANTHROPIC_API_KEY: key }
+}
+
 /** Asks Claude Code which skills it has, its own included. Nothing is sent to a model. */
 export async function claudeSkills(program: string, env: Record<string, string>, cwd: string, trust: boolean): Promise<string[]> {
   const d = direct(program, env)
   let child: ChildProcess | undefined, end = () => {}, late: NodeJS.Timeout | undefined
-  const q = query({
+  const q = sdk().query({
     prompt: (async function* (): AsyncGenerator<SDKUserMessage> { await new Promise<void>((r) => { end = r }) })(),
     options: {
       cwd, env, pathToClaudeCodeExecutable: program, executable: 'node', settingSources: trust ? ['user', 'project', 'local'] : ['user'], settings: { disableAllHooks: true }, settingsDelivery: 'initialize', mcpServers: {}, strictMcpConfig: true,
@@ -192,7 +201,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const off = Object.fromEntries([...left].map((n) => [n, 'off' as const]))
   const d = direct(o.program, o.env), written = o.trust ? '' : instructions(o.root)
   const options: Options = {
-    cwd: o.dir, env: { ...o.env, ...(o.key ? { ANTHROPIC_API_KEY: o.key } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: 'vain' },
+    cwd: o.dir, env: { ...billed(o.env, o.key), CLAUDE_AGENT_SDK_CLIENT_APP: 'vain' },
     pathToClaudeCodeExecutable: o.program, executable: 'node',
     ...(o.model ? { model: o.model } : {}), ...(o.resume ? { resume: o.resume } : {}),
     systemPrompt: { type: 'preset', preset: 'claude_code', ...(written ? { append: `The repository's own instructions (CLAUDE.md):\n\n${written}` } : {}) },
@@ -219,7 +228,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   }
   const finish = (e: { code?: number | null; signal?: string | null; stderr: string }) => { if (ended || stopping) return; ended = true; closed = true; wake(); for (const g of gates.values()) g.open(); host.ended({ ...e, reported: problem }) }
 
-  const q: Query = query({ prompt: input(), options })
+  const q: Query = sdk().query({ prompt: input(), options })
 
   function assistant(m: Extract<SDKMessage, { type: 'assistant' }>) {
     const agent = m.parent_tool_use_id ? byTool.get(m.parent_tool_use_id) : 'main'

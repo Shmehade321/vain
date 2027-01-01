@@ -23,7 +23,7 @@ export const Branch = () => <Line size={13} d="M4.5 5.5v5M4.5 5.5a1.7 1.7 0 1 0 
 
 /**
  * Codex shows its maker's own icon, unchanged, because OpenAI's rules allow that to name its product and forbid a lookalike.
- * Claude Code shows vain's own sign, because Anthropic's logos need its written permission.
+ * Claude shows vain's own sign, because Anthropic's logos need its written permission.
  */
 export const AgentIcon = ({ k, size = 12 }: { k: AgentKind; size?: number }) => k === 'codex' ? <img class="ico" src={codex} alt="" width={size + 4} height={size + 4} /> : <Line d="M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11" size={size} width={2} />
 export const AgentTag = ({ k }: { k: AgentKind }) => <span class={`tag ${k}`}><AgentIcon k={k} />{AGENT[k]}</span>

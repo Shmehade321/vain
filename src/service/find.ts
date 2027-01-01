@@ -65,9 +65,12 @@ export function older(a: string, b: string): boolean {
   return false
 }
 
+/** True when the environment itself pays for Claude: with an API key, or through a cloud provider. */
+export const paid = (env: Record<string, string>) => !!env.ANTHROPIC_API_KEY || ['BEDROCK', 'VERTEX', 'FOUNDRY'].some((k) => /^(1|true|yes|on)$/i.test(env[`CLAUDE_CODE_USE_${k}`] ?? ''))
+
 export async function inspect(kind: AgentKind, manual: string | undefined, hasKey: boolean): Promise<AgentInfo> {
   const env = await loginEnv()
-  const base = { kind, envKey: !!env[kind === 'claude' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'], hasKey }
+  const base = { kind, envKey: kind === 'claude' ? paid(env) : !!env.OPENAI_API_KEY, hasKey }
   const file = manual || which(kind, env)
   if (!file) return { ...base, found: false }
   try {

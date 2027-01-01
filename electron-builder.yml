@@ -1,7 +1,7 @@
 appId: io.github.shmehade321.vain
 productName: vain
 directories: { output: release, buildResources: assets }
-# Everything is bundled into dist, so no node_modules go in. That also keeps out the copy of Claude Code the SDK can bring.
+# Everything is bundled into dist, so no node_modules go in. That also keeps out Anthropic's Agent SDK and the copy of Claude Code it can bring.
 files: [dist/**, package.json, LICENSE, "!node_modules/**", "!**/*.map"]
 # The background service and the trimmer run as their own programs, so they need real files.
 asarUnpack: [dist/service/**]

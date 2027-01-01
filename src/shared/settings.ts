@@ -17,7 +17,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   savings: { pick: true, trim: true, loop: true, handover: true },
   loopCount: 3, budget: 200_000, quietSeconds: 120, trimOver: 8_000, handoverPercent: 60,
-  paths: {}, auth: { claude: 'plan', codex: 'plan' }, recents: [], repos: {},
+  paths: {}, auth: { claude: 'key', codex: 'plan' }, recents: [], repos: {},
 }
 
 const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -32,7 +32,8 @@ export function clean(x: unknown): Settings {
     loopCount: num(r.loopCount, 3, 2, 20), budget: num(r.budget, 200_000, 20_000, 10_000_000), quietSeconds: num(r.quietSeconds, 120, 10, 3600),
     trimOver: num(r.trimOver, 8_000, 2_000, 200_000), handoverPercent: num(r.handoverPercent, 60, 20, 95),
     paths: r.paths && typeof r.paths === 'object' ? r.paths : {},
-    auth: { claude: r.auth?.claude === 'key' ? 'key' : 'plan', codex: r.auth?.codex === 'key' ? 'key' : 'plan' },
+    // Anthropic does not let other apps use a person's Claude plan without its approval.
+    auth: { claude: 'key', codex: r.auth?.codex === 'key' ? 'key' : 'plan' },
     recents: Array.isArray(r.recents) ? r.recents.filter((p) => typeof p === 'string').slice(0, 12) : [],
     repos: r.repos && typeof r.repos === 'object' ? r.repos : {},
   }

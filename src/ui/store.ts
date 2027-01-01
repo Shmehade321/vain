@@ -91,7 +91,9 @@ export function start() {
 }
 export function flipTheme() { const theme = app.theme === 'dark' ? 'light' : 'dark'; document.body.className = theme; void bridge.theme(theme); set({ theme }) }
 export const saveSettings = (s: Settings) => { set({ settings: s }); return attempt(() => call('settings.set', { settings: s })) }
-export const AGENT: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex' }
+export const AGENT: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex' }
+/** The program vain looks for on the computer. */
+export const PROGRAM: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex' }
 
 // Unsent text and open parts of the screen, kept while moving between sessions.
 export const drafts = new Map<string, string>()

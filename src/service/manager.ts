@@ -14,13 +14,14 @@ import { AGENT_NAME, explain, type Ended } from './causes.ts'
 import { claudeCatalog, claudeHome, hide } from './catalog.ts'
 import { codexCatalog } from './accounts.ts'
 import { Detector, type Failure } from './detector.ts'
-import { loginEnv } from './find.ts'
+import { loginEnv, paid } from './find.ts'
 import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits, unpin } from './git.ts'
 import { handover } from './handover.ts'
 import { inside } from './paths.ts'
 import { brought, covers } from './trust.ts'
 import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
+import { loadSdk } from './sdk.ts'
 import type { Store } from './store.ts'
 
 const CONTINUE = 'Continue where you left off. Check the current state of the files first.'
@@ -255,7 +256,11 @@ export class Manager {
     if (!info?.found || !info.path) return this.fail(id, { cause: 'start', head: `Vain cannot find ${name}`, text: info?.error ? `${info.error}` : `Install ${name}, or choose where it is in Settings, then resume.`, proof: [{ a: 'Looked for', b: info?.path ?? (s.agent === 'claude' ? 'claude' : 'codex') }], actions: ['settings', 'resume'] })
     if (info.tooOld) return this.fail(id, { cause: 'start', head: `${name} is too old`, text: `Vain needs version ${info.tooOld} or newer to hold and explain agents reliably. Update ${name}, then resume.`, proof: [{ a: 'Installed', b: info.version ?? 'unknown' }], actions: ['settings', 'resume'] })
     const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined
-    if (this.settings.auth[s.agent] === 'key' && !key) return this.fail(id, { cause: 'signedout', head: `${name} is waiting for its API key`, text: 'Vain keeps keys in the app, not in the background service. Add the key in Settings, then resume.', proof: [], actions: ['settings', 'resume'] })
+    if (this.settings.auth[s.agent] === 'key' && !key && !(s.agent === 'claude' && paid(await loginEnv()))) return this.fail(id, { cause: 'signedout', head: `${name} needs an API key`, text: `${s.agent === 'claude' ? 'Anthropic does not let other apps use a Claude plan. ' : ''}Add a key in Settings, then resume. If you saved one before, open vain's window so that the background service gets it.`, proof: [], actions: ['settings', 'resume'] })
+    if (s.agent === 'claude') try { await loadSdk(this.store.dir, () => { if (mine()) this.emit(id, { type: 'now', agent: 'main', now: "Downloading Anthropic's Agent SDK, only this once" }) }) } catch (e) {
+      if (!mine()) return
+      return this.fail(id, { cause: 'network', head: "Vain could not get Anthropic's Agent SDK", text: 'Claude needs it. Vain downloads it from registry.npmjs.org the first time. Check your connection, then resume.', proof: [{ a: 'It said', b: oneLine([(e as Error).message, ((e as Error).cause as Error | undefined)?.message].filter(Boolean).join(': '), 300) }], actions: ['resume'] })
+    }
     const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
     const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(info.path, env, s.repo) : undefined
     if (!mine()) return
