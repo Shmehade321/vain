@@ -1,9 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
+import https from 'node:https'
 import path from 'node:path'
+import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { UserError } from '../shared/protocol.ts'
+import { loginEnv } from './find.ts'
 
 /** Which release this build of vain was tested with, and the fingerprint npm gives for it. Missing when run from source. */
 declare const __SDK__: { version: string; integrity: string } | undefined
@@ -44,10 +47,26 @@ export async function ensure(dir: string, want: Release, waiting = () => {}, get
   for (const old of fs.readdirSync(dir)) if (/^agent-sdk-\d+\.\d+\.\d+$/.test(old) && old !== path.basename(to)) fs.rmSync(path.join(dir, old), { recursive: true, force: true })
   return to
 }
+/** Certificates the computer trusts, and those the person's terminal adds. Company networks often need them. */
+function trusted(env: Record<string, string>): string[] {
+  const all = new Set(tls.rootCertificates)
+  try { for (const c of tls.getCACertificates('system')) all.add(c) } catch { /* the built-in ones still work */ }
+  if (env.NODE_EXTRA_CA_CERTS) try { all.add(fs.readFileSync(env.NODE_EXTRA_CA_CERTS, 'utf8')) } catch { /* as Node does, go on without */ }
+  return [...all]
+}
+/** Through the proxy of the person's terminal, if they have one. */
 async function download(url: string): Promise<Buffer> {
-  const r = await fetch(url, { signal: AbortSignal.timeout(120_000) })
-  if (!r.ok) throw new Error(`registry.npmjs.org answered ${r.status}`)
-  return Buffer.from(await r.arrayBuffer())
+  const env = await loginEnv(), agent = new https.Agent({ proxyEnv: env, ca: trusted(env) } as https.AgentOptions)
+  try {
+    return await new Promise((done, no) => {
+      const q = https.get(url, { agent, signal: AbortSignal.timeout(120_000) }, (r) => {
+        if (r.statusCode !== 200) { r.resume(); return no(new Error(`registry.npmjs.org answered ${r.statusCode}`)) }
+        const parts: Buffer[] = []
+        r.on('data', (d: Buffer) => parts.push(d)); r.on('end', () => done(Buffer.concat(parts))); r.on('error', no)
+      })
+      q.on('error', no)
+    })
+  } finally { agent.destroy() }
 }
 /** Reads the plain files of an npm package. */
 export function unpack(pack: Buffer): { name: string; data: Buffer }[] {

@@ -45,7 +45,7 @@ function Agent({ a, s, put }: { a: AgentInfo; s: S; put: (p: Partial<S>) => void
     {k === 'claude' ? <>
       <p>{a.hasKey ? 'Pays with the API key saved on this computer, encrypted.' : a.envKey ? "Pays with the API key or cloud provider set in your computer's environment." : 'Needs an API key. Anthropic does not let other apps use a Claude plan.'}</p>
       <p class="hint">Create a key in the <Out to="https://platform.claude.com/settings/keys">Claude Console</Out>. Max, Ultra and Team plans include <Out to="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers">monthly API credits</Out> that can pay for it.</p>
-      <p class="hint">When Claude first starts, vain downloads Anthropic's Agent SDK from npm. <Out to="https://code.claude.com/docs/en/legal-and-compliance">Anthropic's terms</Out> apply to it.</p></>
+      <p class="hint">The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm. <Out to="https://code.claude.com/docs/en/legal-and-compliance">Anthropic's terms</Out> apply to it.</p></>
     : <fieldset><legend>Pay with</legend>
       <label class="option"><input type="radio" name={`auth-${k}`} checked={!byKey} onChange={() => put({ auth: { ...s.auth, [k]: 'plan' } })} /><span><b>{AGENT[k]}'s own sign-in</b> <span class="hint">Your plan or account. Vain never reads it.</span></span></label>
       <label class="option"><input type="radio" name={`auth-${k}`} checked={byKey} onChange={() => put({ auth: { ...s.auth, [k]: 'key' } })} /><span><b>An API key</b> <span class="hint">{a.hasKey ? 'Saved on this computer, encrypted.' : 'None saved.'}</span></span></label></fieldset>}

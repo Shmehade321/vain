@@ -43,7 +43,7 @@ macOS and Windows are the targets. Linux is used for development.
 
 - **Claude needs an API key** from the [Claude Console](https://platform.claude.com/settings/keys), or a cloud provider set up in your environment. [Anthropic does not let other apps](https://code.claude.com/docs/en/legal-and-compliance) use a Claude plan without its approval. Max, Ultra and Team plans include [monthly API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) that can pay for the key.
 - For Codex you sign in through Codex's own page, or use an API key. Vain never reads the login that Claude Code or Codex saves. It does read your tool server lists from their settings, and shows them with keys hidden.
-- When Claude first starts, vain downloads Anthropic's Agent SDK from npm and checks that it is the exact release vain was tested with. After that it is not downloaded again until vain needs a newer one.
+- The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm and checks that it is the exact release vain was tested with. After that it is not downloaded again until vain needs a newer one.
 - API keys are encrypted with your system's credential store and given only to the agent that uses them. **An agent can run commands, and those commands can read its key.** This is also true when you use the agent without vain.
 - Nothing is sent to the makers of vain. There is no usage tracking, and vain opens no network port.
 - Sessions are stored on your computer in the folder below. They contain what agents read and wrote. Archiving a session deletes them.

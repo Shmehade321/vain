@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { code, read, summary } from '../bench/summary.ts'
 
-// Anthropic's Agent SDK is not ours to hand out. The app downloads exactly this release when Claude first starts.
+// Anthropic's Agent SDK is not ours to hand out. The app downloads exactly this release when Claude is first used.
 const SDK = '@anthropic-ai/claude-agent-sdk', found = new RegExp(`'${SDK}@([\\d.]+)':\\s+resolution: \\{integrity: (sha512-[^}]+)\\}`).exec(fs.readFileSync('pnpm-lock.yaml', 'utf8'))
 if (!found) throw new Error(`${SDK} is not in pnpm-lock.yaml`)
 

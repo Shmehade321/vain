@@ -163,7 +163,7 @@ export class Manager {
   private skills(program: string, env: Record<string, string>, repo: string) {
     const trust = this.trusted('claude', repo), key = `${program}\n${repo}\n${trust}`, have = this.known.get(key)
     if (have && Date.now() - have.at < 10 * 60_000) return have.value
-    const value = claudeSkills(program, env, trust ? repo : this.store.dir, trust).catch((e) => { console.error('reading the skills of Claude Code failed', e); this.known.delete(key); return undefined })
+    const value = loadSdk(this.store.dir).then(() => claudeSkills(program, env, trust ? repo : this.store.dir, trust)).catch((e) => { console.error('reading the skills of Claude Code failed', e); this.known.delete(key); return undefined })
     this.known.set(key, { at: Date.now(), value })
     return value
   }
@@ -259,7 +259,7 @@ export class Manager {
     if (this.settings.auth[s.agent] === 'key' && !key && !(s.agent === 'claude' && paid(await loginEnv()))) return this.fail(id, { cause: 'signedout', head: `${name} needs an API key`, text: `${s.agent === 'claude' ? 'Anthropic does not let other apps use a Claude plan. ' : ''}Add a key in Settings, then resume. If you saved one before, open vain's window so that the background service gets it.`, proof: [], actions: ['settings', 'resume'] })
     if (s.agent === 'claude') try { await loadSdk(this.store.dir, () => { if (mine()) this.emit(id, { type: 'now', agent: 'main', now: "Downloading Anthropic's Agent SDK, only this once" }) }) } catch (e) {
       if (!mine()) return
-      return this.fail(id, { cause: 'network', head: "Vain could not get Anthropic's Agent SDK", text: 'Claude needs it. Vain downloads it from registry.npmjs.org the first time. Check your connection, then resume.', proof: [{ a: 'It said', b: oneLine([(e as Error).message, ((e as Error).cause as Error | undefined)?.message].filter(Boolean).join(': '), 300) }], actions: ['resume'] })
+      return this.fail(id, { cause: 'network', head: "Vain could not get Anthropic's Agent SDK", text: 'Claude needs it. Vain downloads it from registry.npmjs.org once. Check your connection, then resume.', proof: [{ a: 'It said', b: oneLine([(e as Error).message, ((e as Error).cause as Error | undefined)?.message].filter(Boolean).join(': '), 300) }], actions: ['resume'] })
     }
     const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
     const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(info.path, env, s.repo) : undefined
