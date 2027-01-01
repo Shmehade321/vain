@@ -124,7 +124,16 @@ describe('real Antigravity', () => {
   it('does not call a question refused that Pause closed', async () => {
     const id = await begin((b) => (has(b, 'Continue where') ? { text: 'went on' } : { tools: [shell(js('1'))] })); await ask(id); m.pause(id); await nap(500)
     const step = main(id).items.find((i) => i.verb === 'Ran')!; expect(step).toMatchObject({ ok: false, unrun: true }); expect(step.refused).toBeUndefined(); m.unpause(id); await finished(id); expect(main(id).items.at(-1)!.text).toBe('went on')
+    // Antigravity itself takes a closed question for a refusal.
+    expect(has(api.reqs.at(-1), 'Nobody refused them')).toBe(true); expect(has(api.reqs.at(-1), 'run_command: node -e')).toBe(true); expect(step.text).toBe(js('1'))
   })
+
+  it('tries a step of a subagent again when the answer comes after Antigravity stopped waiting', async () => {
+    const id = await begin((b) => (isSub(b) ? (got(b) ? { text: 'sub gave up' } : { tools: [shell(js("console.log('late')"))] }) : has(b, 'has now allowed') ? (JSON.stringify(b.contents.at(-1)).includes('functionResponse') ? { text: 'made up for it' } : { tools: [shell(js("console.log('late')"))] }) : got(b) ? { text: 'waiting' } : { tools: [sub('Scout', 'SUBTASK look')] }))
+    const a = await ask(id); await until(() => s(id).agents[1]!.items.find((i) => i.verb === 'Ran')?.end, 'the end of the wait', 75_000); await until(() => main(id).code === 'done', 'the end of the turn')
+    expect(s(id).agents[1]!.items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false, unrun: true }); expect(s(id).asks.map((x) => x.id)).toEqual([a.id])
+    m.answer(id, a.id, 'allow'); await until(() => main(id).items.at(-1)!.text === 'made up for it', 'the second try'); expect(s(id).asks).toEqual([]); expect(main(id).items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: true })
+  }, 120_000)
 
   it('remembers an exact command for the session, and no other', async () => {
     const a = js("console.log(1)"), b2 = js("console.log(2)"), id = await begin((b) => [{ tools: [shell(a)] }, { tools: [shell(a)] }, { tools: [shell(b2)] }][got(b)] ?? { text: 'ok' })

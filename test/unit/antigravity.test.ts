@@ -46,6 +46,11 @@ it('ends an agent whose command is still running without a request', async () =>
   run.send('go'); await until(() => ended.length, 'the end', 20_000); expect(ended).toMatchObject([{ reported: { kind: 'unasked', message: 'do long' } }])
 }, 30_000)
 
+it('ends an agent that goes ahead while its question is still open', async () => {
+  start(`() => { step('one', 'pending'); out({ id: 'q', method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: 'one', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'do one' } }, options: [] } }); setTimeout(() => step('one', 'completed'), 200) }`)
+  run.send('go'); await until(() => ended.length, 'the end'); expect(ended).toMatchObject([{ reported: { kind: 'unasked', message: 'do one' } }])
+})
+
 it('tells Antigravity to ask about everything, and keeps what the person forbids', () => {
   run = { stop: async () => true } as Run
   const env = { HOME: dir, USERPROFILE: dir }, gemini = path.join(dir, '.gemini'), theirs = path.join(gemini, 'antigravity-cli/settings.json'), read = (f: string) => JSON.parse(fs.readFileSync(path.join(gemini, f, 'vain/settings.json'), 'utf8'))

@@ -112,6 +112,8 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   let open = 0
   /** Words that wait for that, or for a cancelled turn to end, so that the cancel cannot hit them too. */
   const next: [string, string | undefined][] = []
+  /** What a pause closed the question of. Antigravity takes that for a refusal, so it is told otherwise. */
+  const lost: string[] = []
   const held = new Set<string>(), stopped = new Set<string>(), owed: string[] = [], always = new Set<string>()
   const gates = new Map<string, { wait: Promise<void>; open: () => void }>()
   const steps = new Map<string, { agent: string; step: Step; daemon: boolean }>(), before = new Map<string, string | null>(), done = new Set<string>()
@@ -127,7 +129,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   })
   if (rpc.child.pid) host.pid(rpc.child.pid)
   /** Steps it asked about, and timers for the ones it has not. */
-  const asked = new Set<string>(), unasked = new Map<string, NodeJS.Timeout>()
+  const asked = new Set<string>(), granted = new Set<string>(), unasked = new Map<string, NodeJS.Timeout>()
   const calm = (id: string) => { clearTimeout(unasked.get(id)); unasked.delete(id) }
   let broke = false
   /** The last line of defense: it went ahead without a request. Nothing more may run, and the person has to know. */
@@ -167,6 +169,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   function prompt(text: string, words?: string) {
     if (cut || open) { next.push([text, words]); return }
     if (!flight.length) { turn = { ...NONE }; trouble = undefined }
+    if (lost.length) text = `While you were paused, the questions about these steps were closed, so they did not run. Nobody refused them. If you still need them, do them again:\n${lost.splice(0).map((x) => `- ${x}`).join('\n')}\n\n${text}`
     const mine = { words, seen: false }
     flight.push(mine); waiting = true
     host.state('main', 'work', 'Thinking')
@@ -286,12 +289,14 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     }
     if (x.status !== 'completed' && x.status !== 'failed') return
     const s = steps.get(id)!
+    // Over while its question is still open.
+    if (x.status === 'failed') expiry.get(id)?.()
     steps.delete(id); done.add(id); calm(id)
     if (agent === 'main') { waiting = true; host.now('main', 'Thinking') }
     if (name === 'invoke_subagent' && x.status === 'completed') for (const [n, role] of roles(i).entries()) { const sub = `${id}-${n}`; subs.set(sub, { name: role, live: true }); host.agent(sub, role, 'main') }
     tail = tail.then(() => completed(s.agent, s.step, x)).catch((e) => console.error('a step of Antigravity could not be recorded', e))
     // A step with wrong arguments fails before it asks. One that failed by itself has an exit code.
-    if ((x.kind === 'execute' || x.kind === 'edit') && !asked.has(id) && (x.status === 'completed' || typeof x.rawOutput?.exit_code === 'number')) halt(s.step)
+    if ((x.kind === 'execute' || x.kind === 'edit') && !granted.has(id) && (x.status === 'completed' || typeof x.rawOutput?.exit_code === 'number')) halt(s.step)
   }
   async function completed(agent: string, step: Step, x: any) {
     const raw = x.rawOutput, text = plain(typeof raw === 'string' ? raw : str(raw?.output) || (x.content ?? []).map((c: any) => str(c.content?.text)).filter(Boolean).join('\n'))
@@ -304,6 +309,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     }
     if (refused.delete(step.id)) { host.itemDone(agent, step.id, { ok: false, refused: true }); return }
     if (closed.delete(step.id)) { host.itemDone(agent, step.id, { ok: false, unrun: true, res: 'Stopped before it ran' }); return }
+    if (late.delete(step.id)) { host.itemDone(agent, step.id, { ok: false, unrun: true, res: 'Waited too long for an answer' }); return }
     if (cut && !ok) { host.itemDone(agent, step.id, { ok: false, res: 'Stopped' }); return }
     const output = step.command !== undefined ? printed(text) : text
     await host.after(step, { ok, output, sent: output })
@@ -314,6 +320,32 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
   const refused = new Set<string>()
   /** Steps whose question vain closed itself, such as for a pause. */
   const closed = new Set<string>()
+  /** Steps Antigravity went on without, because the answer took too long. It gives a subagent's question 60 seconds. */
+  const late = new Set<string>(), expiry = new Map<string, () => void>()
+  /** Questions that are still on the screen after that, by step. A step that is asked about again waits for the same answer. */
+  const cards = new Map<string, { answer: Promise<boolean | undefined>; live: number }>()
+  /** Steps with a late yes. It counts for one more try. */
+  const owing = new Set<string>()
+  const exact = (t: any) => `${str(t.name)} ${str(t.name) === 'run_command' ? str(t.rawInput?.CommandLine) : JSON.stringify(t.rawInput ?? {})}`
+  async function decide(agent: string, t: any): Promise<boolean | undefined> {
+    const id = str(t.toolCallId), what = exact(t), old = cards.get(what), card = old ?? { answer: allowed(agent, t), live: 0 }
+    card.live++
+    const gone = new Promise<'late'>((r) => expiry.set(id, () => { if (!silent(agent)) late.add(id); r('late') }))
+    const yes = await Promise.race([card.answer, gone])
+    card.live--; expiry.delete(id)
+    if (yes !== 'late') return yes
+    if (old || silent(agent)) return undefined
+    cards.set(what, card)
+    host.item(agent, { id: `late-${id}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Antigravity stopped waiting for your answer and went on without this step. You can still answer. If you allow the step, vain asks Antigravity to do it again.' })
+    void card.answer.then((y) => {
+      const again = !card.live
+      cards.delete(what)
+      if (!y || !again || silent(agent)) return
+      owing.add(what)
+      begin(`The person has now allowed a step${agent === 'main' ? '' : ` of your subagent "${subs.get(agent)?.name ?? 'Subagent'}"`} that had waited too long for an answer. Do it now, exactly like this, and go on from there:\n${what.replace(' ', ': ')}`)
+    })
+    return undefined
+  }
   const silent = (agent: string) => stopping || ended || stopped.has(agent) || held.has('main')
   async function gate(agent: string) { await gates.get(agent)?.wait }
   async function ask(m: string, p: any): Promise<unknown> {
@@ -326,10 +358,12 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       const t = p.toolCall ?? {}
       asked.add(str(t.toolCallId)); calm(str(t.toolCallId))
       tool({ ...t, status: 'pending' })
-      const agent = agentOf(str(t.toolCallId)), yes = await allowed(agent, t)
+      const agent = agentOf(str(t.toolCallId)), yes = await decide(agent, t)
       const option = (p.options ?? []).find((x: any) => (yes ? x.kind === 'allow_once' : /^reject/.test(x.kind)))
       if (!silent(agent) && agent === 'main') refusal = yes === false
-      if (yes === undefined) closed.add(str(t.toolCallId))
+      if (yes) granted.add(str(t.toolCallId))
+      if (yes === undefined && !late.has(str(t.toolCallId))) closed.add(str(t.toolCallId))
+      if (yes === undefined && held.has('main')) lost.push(exact(t).replace(' ', ': '))
       if (yes === false && !silent(agent)) refused.add(str(t.toolCallId))
       return { outcome: option && !(held.has('main') || stopping) ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
     }
@@ -339,6 +373,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
       if (silent(agent)) return { action: 'cancel' }
       if (form.length) {
         const a = await host.ask({ agent, kind: 'question', title: form[0]!.q.question || 'The agent has a question', body: '', questions: form.map((f) => f.q), canAlways: false })
+        if (!a.allow && held.has('main')) lost.push(`ask_question: ${form[0]!.q.question}`)
         return a.allow ? { action: 'accept', content: fill(form, a.answers ?? {}) } : { action: silent(agent) ? 'cancel' : 'decline' }
       }
       unsupported(agent, m)
@@ -357,8 +392,9 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     if (silent(agent)) return undefined
     // Antigravity takes no words with a refusal, so they follow it. An agent that is being stopped needs none.
     const say = async (text?: string) => { await new Promise(setImmediate); if (text && !silent(agent)) prompt(agent === 'main' ? text : `About your subagent "${subs.get(agent)?.name}": ${text} Pass this on with send_message.`) }
+    const again = owing.delete(exact(t))
     if (t.kind === 'edit') {
-      const file = path.resolve(o.dir, str(i.Path) || str(t.locations?.[0]?.path)), v = await host.before({ agent, id, tool: name, writes: file, key: `${name} ${file}` })
+      const file = path.resolve(o.dir, str(i.Path) || str(t.locations?.[0]?.path)), v = again ? { allow: true } : await host.before({ agent, id, tool: name, writes: file, key: `${name} ${file}` })
       if (v.deny !== undefined) { await say(v.deny); return false }
       const free = own(o.dir, file) || v.allow || always.has(`edit ${file}`)
       if (!free) {
@@ -371,7 +407,7 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     }
     const command = name === 'run_command', d = describe(name, i, o.dir, str(t.title)), key = command ? `run ${str(i.CommandLine)}` : name === 'call_mcp_tool' ? `mcp ${str(i.ServerName)} ${str(i.ToolName)}` : `${name} ${JSON.stringify(i)}`
     // Antigravity offers only a single yes, so vain remembers the exact command.
-    if (always.has(key)) return true
+    if (again || always.has(key)) return true
     const a = await host.ask({ agent, kind: command ? 'command' : 'tool', title: command ? 'Run this command?' : `Allow "${d.verb} ${oneLine(reveal(d.text), 80)}"?`, body: reveal(command ? str(i.CommandLine) : JSON.stringify(i, null, 2)), reason: reveal(oneLine(str(i.toolSummary))) || undefined, canAlways: true })
     if (!a.allow) { if (!a.person) return undefined; await say(a.text?.trim() && `I refused that step. ${a.text.trim()}`); return false }
     if (a.always) always.add(key)
