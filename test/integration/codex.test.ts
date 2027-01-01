@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { account } from '../../src/service/accounts.ts'
-import { inspect, loginEnv } from '../../src/service/find.ts'
-import { all } from '../../src/service/procs.ts'
+import { direct, inspect, loginEnv } from '../../src/service/find.ts'
+import { all, tree } from '../../src/service/procs.ts'
 import { Manager } from '../../src/service/manager.ts'
 import { Store } from '../../src/service/store.ts'
 import type { NewSession } from '../../src/shared/protocol.ts'
@@ -105,6 +106,18 @@ describe('real Codex', () => {
     const said = JSON.stringify(api.reqs[0]); expect(said).toContain('deploy/SKILL.md'); expect(said).not.toContain('write-docs/SKILL.md')
     expect((await all()).filter((p) => p.args === 'cat')).toEqual([])
     expect(await account(m.agents[0]!, await loginEnv(), w.repo)).toMatchObject({ signedIn: true, account: 'Own provider' })
+  })
+
+  it('lists the tool servers that come with plugins, and leaves them out', async () => {
+    const at = path.join(w.base, 'market'), demo = path.join(at, 'plugins/demo'), put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)) }
+    put(path.join(at, '.agents/plugins/marketplace.json'), { name: 'mkt', interface: { displayName: 'M' }, plugins: [{ name: 'demo', source: { source: 'local', path: './plugins/demo' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'x' }] })
+    put(path.join(demo, '.codex-plugin/plugin.json'), { name: 'demo', version: '1.0.0', description: 'd', mcpServers: './.mcp.json' })
+    put(path.join(demo, '.mcp.json'), { mcpServers: { plugged: { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1e6) // PLUGGED'] } } })
+    const codex = direct(m.agents[0]!.path!, await loginEnv())
+    for (const a of [['marketplace', 'add', at], ['add', 'demo@mkt']]) execFileSync(codex.cmd, [...codex.args, 'plugin', ...a], { env: await loginEnv(), stdio: 'pipe' })
+    const { kit } = await m.catalog(w.repo, 'codex'), item = kit.find((k) => k.name === 'plugged')!; expect(item).toMatchObject({ id: 'mcp:demo@mkt/plugged', desc: 'From the plugin demo' })
+    const runs = async (id: string) => tree(await all(), (m as unknown as { live: Map<string, { pid: number }> }).live.get(id)!.pid).some((p) => p.args.includes('PLUGGED'))
+    for (const on of [true, false]) { const id = await begin(() => ({ text: 'ok', wait: 1500 }), { kit: [{ ...item, on, why: '' }] }); await finished(id); expect(await runs(id)).toBe(on) }
   })
 
   it('uses an API key without storing it', async () => {

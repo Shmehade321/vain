@@ -2,7 +2,7 @@ import type { KitItem } from './events.ts'
 
 /** Words that suggest a well-known server or skill even when its description does not say so. */
 const HINTS: [RegExp, string[]][] = [
-  [/playwright|puppeteer|cypress|browser|chrome/i, ['e2e', 'flaky', 'browser', 'screenshot', 'checkout', 'click']],
+  [/playwright|puppeteer|cypress|browser|chrome|computer.use|\bcua/i, ['e2e', 'flaky', 'browser', 'screenshot', 'checkout', 'click']],
   [/postgres|mysql|sqlite|supabase|database|\bdb\b|prisma/i, ['database', 'sql', 'schema', 'migration', 'column', 'table', 'query', 'index']],
   [/figma|sketch/i, ['figma', 'design', 'mockup', 'pixel']],
   [/github|gitlab/i, ['issue', 'pull', 'pr', 'review', 'release', 'workflow']],
