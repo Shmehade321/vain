@@ -115,11 +115,14 @@ describe('real Codex', () => {
 
   it('leaves out skills that come with the repository, in the copy the agent works in', async () => {
     for (const n of ['team-deploy', 'team-docs', 'team-draft']) { fs.mkdirSync(path.join(w.repo, '.agents/skills', n), { recursive: true }); fs.writeFileSync(path.join(w.repo, '.agents/skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: d\n---\nbody`) }
+    // One link stays inside the copy, the other leads back to the person's folder.
+    for (const n of ['team-near', 'team-far']) { fs.mkdirSync(path.join(w.repo, 'shared', n), { recursive: true }); fs.writeFileSync(path.join(w.repo, 'shared', n, 'SKILL.md'), `---\nname: ${n}\ndescription: d\n---\nbody`) }
+    if (process.platform !== 'win32') { fs.symlinkSync('../../shared/team-near', path.join(w.repo, '.agents/skills/team-near')); fs.symlinkSync(path.join(w.repo, 'shared/team-far'), path.join(w.repo, '.agents/skills/team-far')); execFileSync('git', ['add', 'shared', '.agents/skills/team-near', '.agents/skills/team-far'], { cwd: w.repo }) }
     // The draft is not committed, so the agent's copy does not have it. That must not get in the way.
     execFileSync('git', ['add', '.agents/skills/team-deploy', '.agents/skills/team-docs'], { cwd: w.repo }); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'skills'], { cwd: w.repo })
     const c = await m.catalog(w.repo, 'codex'); expect(c.kit.map((k) => k.id)).toEqual(expect.arrayContaining(['skill:team-deploy', 'skill:team-docs']))
     const id = await begin(() => ({ text: 'ok' }), { kit: c.kit.map((k) => ({ ...k, on: k.name === 'team-deploy', why: '' })) }); await finished(id)
-    const said = JSON.stringify(api.reqs[0]); expect(said).toContain('team-deploy/SKILL.md'); expect(said).not.toContain('team-docs/SKILL.md'); expect(said).not.toContain('write-docs/SKILL.md')
+    const said = JSON.stringify(api.reqs[0]); expect(said).toContain('team-deploy/SKILL.md'); for (const n of ['team-docs', 'team-near', 'team-far']) expect(said).not.toContain(`${n}/SKILL.md`); expect(said).not.toContain('write-docs/SKILL.md')
   })
 
   it('lists the tool servers that come with plugins, and leaves them out', async () => {

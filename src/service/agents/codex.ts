@@ -24,7 +24,7 @@ export const kindOf = (e: unknown): { kind: string; status?: number } => {
 const key = (k: string) => (/^[\w@-]+$/.test(k) ? k : JSON.stringify(k))
 const text = (t: string) => [{ type: 'text', text: t, text_elements: [] }]
 
-/** Codex knows a skill by its file. One that comes with the repository has another path in the copy the agent works in. */
+/** Codex knows a skill by its file. One that comes with the repository has another path in the copy the agent works in, unless a link there leads back. */
 export function inCopy(file: string, root: string, dir: string): string {
   const real = (p: string) => { try { return fs.realpathSync.native(p) } catch { return p } }
   const rel = path.relative(real(root), real(file))
@@ -51,7 +51,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const config: Record<string, unknown> = {
     ...(limit ? { tool_output_token_limit: limit } : {}),
     ...Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && !k.on).map((k) => { const from = /^mcp:(.+@.+)\/[^/]*$/.exec(k.id)?.[1]; return [`${from ? `plugins.${key(from)}.` : ''}mcp_servers.${key(k.name)}.enabled`, false] })),
-    'skills.config': o.kit.filter((k) => k.kind === 'skill' && !k.on && o.servers[k.id]).map((k) => ({ path: inCopy(String(o.servers[k.id]), o.root, o.dir), enabled: false })),
+    'skills.config': o.kit.filter((k) => k.kind === 'skill' && !k.on && o.servers[k.id]).flatMap((k) => { const at = String(o.servers[k.id]); return [...new Set([at, inCopy(at, o.root, o.dir)])].map((path) => ({ path, enabled: false })) }),
     ...(o.key ? { 'model_providers.vain': { name: 'OpenAI', base_url: o.env.OPENAI_BASE_URL || 'https://api.openai.com/v1', env_key: 'VAIN_CODEX_KEY', wire_api: 'responses' } } : {}),
   }
   const ready = (async () => {
