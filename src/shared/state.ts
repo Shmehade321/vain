@@ -70,7 +70,8 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
     case 'handover': next.handoverAt = e.at; next.native = undefined; break
     case 'edit': agent(e.agent, (a) => ({ ...a, edits: [...a.edits, e.edit] })); break
     case 'undone': agent(e.agent, (a) => ({ ...a, edits: [] })); break
-    case 'committed': next.committed = e.commit; break
+    // Undo is for work that is not committed yet.
+    case 'committed': next.committed = e.commit; next.agents = s.agents.map((a) => (a.edits.length ? { ...a, edits: [] } : a)); break
     case 'archived': next.archived = true; break
   }
   return next

@@ -83,7 +83,7 @@ Out of memory is claimed only with evidence (a heap error, or a kill while free 
 
 **Pause and Stop.** *Pause all* also holds agents that would wake later, until *Continue*. *Stop* also covers the setup command and a start that is under way. It ends everything the agent started, also programs that cut themselves loose, which it knows by a mark in the environment they inherit. On Windows, Git Bash hides the parent of what it starts, so vain asks Git Bash. If the system cannot list its programs, vain ends the agent itself and says that something may still run.
 
-**Undo** works on a held or finished agent and restores the files its *file tools* edited. Agents share a worktree, so vain compares hashes from before and after each edit. A file is left alone, and named, if anything else changed it after that agent's first edit. Changes made by shell commands are not attributed and not undone. A snapshot is taken first and stays in Git until the session is archived.
+**Undo** works on a held or finished agent and restores the files its *file tools* edited. Agents share a worktree, so vain compares hashes from before and after each edit. A file is left alone, and named, if anything else changed it after that agent's first edit. Changes made by shell commands are not attributed and not undone. A commit ends what Undo covers. A snapshot is taken first and stays in Git until the session is archived.
 
 **Refused sign-in.** Claude Code retries a refused key ten times over several minutes. Vain stops it at the third refusal, and at once for a usage limit.
 

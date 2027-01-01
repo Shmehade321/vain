@@ -132,7 +132,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
-    if (i.status === 'declined') { host.itemDone(agent, i.id, { ok: false, res: 'Refused by you' }); return }
+    if (i.status === 'declined') { host.itemDone(agent, i.id, { ok: false, refused: true }); return }
     if (i.type === 'fileChange' && i.status === 'completed') for (const c of i.changes) {
       const file = path.relative(o.dir, path.resolve(o.dir, c.path))
       if (file.startsWith('..')) continue
@@ -152,6 +152,13 @@ export function startCodex(o: RunOptions, host: Host): Run {
     await host.after(step, { ok, output, sent: limit && estimate(output) > limit ? output.slice(0, limit * 2) + '\n[…]\n' + output.slice(-limit * 2) : output })
   }
 
+  /** Codex takes no words with a refusal, so they go into the same turn, ahead of it. */
+  async function decide(agent: string, a: { allow: boolean; always?: boolean; text?: string }) {
+    if (a.allow) return { decision: a.always ? 'acceptForSession' : 'accept' }
+    if (a.text?.trim() && !stopping && !held.has(agent)) await begin(agent, `I refused that step. ${a.text.trim()}`).catch(() => {})
+    return { decision: 'decline' }
+  }
+
   async function ask(m: string, p: any): Promise<unknown> {
     const agent = p?.threadId ? agentOf(p.threadId) : 'main'
     if (stopping || held.has(agent)) return m.endsWith('requestApproval') ? { decision: 'cancel' } : Promise.reject(new Error('stopped'))
@@ -163,14 +170,14 @@ export function startCodex(o: RunOptions, host: Host): Run {
         extra ? `Wants more access: ${reveal(oneLine(JSON.stringify(extra), 600))}` : '', p.reason ?? '',
       ].filter(Boolean).join(' ')
       const a = await host.ask({ agent, kind: 'command', title: away ? 'Run this command outside the session folder?' : net && !p.command ? 'Allow this network access?' : 'Run this command?', body: reveal(unwrap(p.command ?? '')) || reason, reason: reason || undefined, risky: away || !!extra, canAlways: !away && !extra && (!p.availableDecisions || p.availableDecisions.includes('acceptForSession')) })
-      return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
+      return decide(agent, a)
     }
     if (m === 'item/fileChange/requestApproval') {
       const list = files.get(p.itemId) ?? []
       if (list.length && !p.grantRoot && list.every((c) => own(o.dir, c.path) && (!c.kind.move_path || own(o.dir, c.kind.move_path)))) return { decision: 'accept' }
       const out = !list.length || p.grantRoot || list.some((c) => !inside(o.dir, c.path) || (c.kind.move_path && !inside(o.dir, c.kind.move_path)))
       const a = await host.ask({ agent, kind: 'tool', title: out ? 'Change files outside the session folder?' : 'Change settings that programs obey?', body: list.map((c) => reveal(c.kind.move_path ? `${c.path}\nmoved to ${c.kind.move_path}` : c.path)).join('\n') || p.grantRoot || '', reason: p.reason ?? undefined, canAlways: true })
-      return { decision: a.allow ? (a.always ? 'acceptForSession' : 'accept') : 'decline' }
+      return decide(agent, a)
     }
     if (m === 'item/tool/requestUserInput') {
       const questions = p.questions.map((q: any): Question => ({ question: q.question, header: q.header, options: (q.options ?? []).map((x: any) => ({ label: x.label, description: x.description })) }))

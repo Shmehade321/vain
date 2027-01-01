@@ -54,7 +54,7 @@ describe('real Claude Code', () => {
     expect(ask).toMatchObject({ kind: 'command', body: 'node -e 1 && touch asked' }); expect(sessionCode(s(id))).toBe('ask')
     m.answer(id, ask.id, 'deny', 'Not now, use the test folder'); await finished(id)
     expect(lastText(api.reqs[1])).toContain('Not now, use the test folder'); expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false)
-    expect(main(id).items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false })
+    expect(main(id).items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false, refused: true })
   })
 
   const loop = (more: Script): Script => (b, n) => {

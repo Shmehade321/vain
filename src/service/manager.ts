@@ -49,6 +49,10 @@ interface Live {
   snapping?: Promise<void>
   snapAgain?: string
   lastCommand?: string
+  /** True once the agent that runs now has run a command. What starts before that is its own. */
+  ran?: boolean
+  /** Programs the agent started for itself, by process id. */
+  helpers: Set<number>
   idleAt: number
   /** True from the moment a start is decided until the program runs. Messages wait for it. */
   starting: boolean
@@ -119,7 +123,7 @@ export class Manager {
     if (have) return have
     const s = this.state(id)
     const l: Live = {
-      id, turn: 0, marks: [], runs: [], detector: new Detector(this.settings.loopCount, this.settings.budget), asks: new Map(), waits: new Map(), unsent: [], bg: new Map(), procs: [], born: new Map(), kitDirty: false, idleAt: Date.now(), starting: false, paused: false, resumed: [],
+      id, turn: 0, marks: [], runs: [], detector: new Detector(this.settings.loopCount, this.settings.budget), asks: new Map(), waits: new Map(), unsent: [], bg: new Map(), procs: [], helpers: new Set(), born: new Map(), kitDirty: false, idleAt: Date.now(), starting: false, paused: false, resumed: [],
       snaps: new Snapshots(s.repo, s.dir, id, path.join(this.store.sessionDir(id), 'git'), s.snapshot.n, s.snapshot.commit, s.base),
     }
     // A message that never reached the agent goes out with the next one.
@@ -253,6 +257,7 @@ export class Manager {
     const main = this.agent(id, 'main')
     if (main.code !== 'work' || main.stop) this.emit(id, { type: 'cleared', agent: 'main', how: 'Starting' })
     else this.emit(id, { type: 'now', agent: 'main', now: `Starting ${name}` })
+    l.ran = false
     l.run = (s.agent === 'claude' ? startClaude : startCodex)(o, this.host(id, turn))
     for (const u of l.unsent) u.given = false
     l.run.send(this.waiting(l) || CONTINUE)
@@ -278,7 +283,7 @@ export class Manager {
         if (c !== 'work') this.calm(id, agent)
       },
       now: (agent, now) => { if (mine() && this.state(id).agents.find((a) => a.id === agent)?.now !== now) emit({ type: 'now', agent, now }) },
-      item: (agent, item) => { if (item.verb === 'Ran') l.lastCommand = item.text; emit({ type: 'item', agent, item }) },
+      item: (agent, item) => { if (item.verb === 'Ran') { l.lastCommand = item.text; if (mine()) l.ran = true } emit({ type: 'item', agent, item }) },
       itemDone: (agent, item, patch) => emit({ type: 'itemDone', agent, id: item, patch }),
       usage: (agent, usage, delta) => {
         if (!mine()) return
@@ -527,7 +532,7 @@ export class Manager {
   private async undo(id: string, agent: string) {
     const l = this.at(id), a = this.agent(id, agent)
     if (a.code === 'work' || a.code === 'paused') throw new UserError('Stop or hold the agent before undoing its changes.', 'busy')
-    if (!a.edits.length) throw new UserError('This agent has not changed any files with its file tools.', 'noedits')
+    if (!a.edits.length) throw new UserError('This agent has changed no files with its file tools since the last commit.', 'noedits')
     await this.settle(id)
     const others = this.state(id).agents.filter((x) => x.id !== agent)
     const r = await l.snaps.lock(() => undoEdits(this.state(id).dir, a.edits))
@@ -543,7 +548,9 @@ export class Manager {
     const l = this.at(id), f = l.asks.get(ask)
     if (!f) throw new UserError('That question was already answered.', 'answered')
     l.asks.delete(ask)
+    const agent = this.state(id).asks.find((x) => x.id === ask)?.agent
     this.emit(id, { type: 'answered', id: ask, answer })
+    if (answer === 'deny' && text?.trim() && agent) this.emit(id, { type: 'item', agent, item: { id: `u-${randomBytes(5).toString('hex')}`, kind: 'user', text: text.trim(), cat: 'chat', sent: estimate(text), end: Date.now() } })
     f({ allow: answer !== 'deny', always: answer === 'always', text, answers })
   }
 
@@ -556,7 +563,13 @@ export class Manager {
     this.saveSettings()
   }
 
-  async changes(id: string): Promise<FileDiff[]> { const s = this.state(id); await this.settle(id); return changes(s.dir, s.base, this.at(id).snaps.last) }
+  async changes(id: string): Promise<FileDiff[]> {
+    const s = this.state(id)
+    await this.settle(id)
+    const last = this.at(id).snaps.last, all = await changes(s.dir, s.base, last)
+    // Work that takes back a commit ends where the session began, but it is still not committed.
+    return all.length ? all : changes(s.dir, 'HEAD', last)
+  }
 
   async commit(id: string, message: string, include: string[] = []) {
     const s = this.state(id), c = sessionCode(s)
@@ -668,18 +681,19 @@ export class Manager {
     for (const c of [...t.filter((p) => p.ppid === root), ...(t.length ? loose.filter((p) => !loose.some((q) => q.pid === p.ppid)) : [])]) {
       // Windows runs one of these for every console program.
       if (/\bconhost\.exe\b/i.test(c.args)) continue
-      if (!l.born.has(c.pid)) l.born.set(c.pid, now)
+      if (!l.born.has(c.pid)) { l.born.set(c.pid, now); if (l.run && !l.ran) l.helpers.add(c.pid) }
       const sub = tree(list, c.pid), args = squash(hide(sub.map((p) => p.args).join(' ')))
       const b = [...l.bg.values()].find((x) => x.state === 'running' && !taken.has(x.id) && x.command && args.includes(squash(hide(x.command))))
       const since = l.born.get(c.pid)!
       if (!b && now - since < 1_500) continue
       if (b) taken.add(b.id)
       const id = b ? `bg-${b.id}` : `p-${c.pid}`, name = hide(b?.command ?? label(sub))
-      const server = !b && servers.find((k) => squash(k.desc).length > 4 && args.includes(squash(k.desc.replace(/^[^:]*: /, ''))))
+      const server = !b && servers.find((k) => squash(k.desc).length > 4 && args.includes(squash(launched(k.desc))))
+      const own = !b && (!!server || l.helpers.has(c.pid) || OWN_HELPER.test(sub.map((p) => p.args).join('\n')))
       pids.set(id, c.pid)
-      procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: server ? 'server' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
+      procs.push({ id, session: l.id, command: server ? server.name : oneLine(name, 300), kind: own ? 'server' : 'command', state: 'running', since: b?.since ?? since, cpu: Math.round(sub.reduce((n, p) => n + p.cpu, 0)), memory: sub.reduce((n, p) => n + p.memory, 0), hasLog: !!b?.log })
     }
-    for (const pid of l.born.keys()) if (![...t, ...loose].some((p) => p.pid === pid)) l.born.delete(pid)
+    for (const pid of l.born.keys()) if (![...t, ...loose].some((p) => p.pid === pid)) { l.born.delete(pid); l.helpers.delete(pid) }
     // Background commands that have ended stay on the list, so a person can see how they went.
     for (const b of l.bg.values()) if (!taken.has(b.id) && b.command) {
       if (b.state === 'running' && now - b.since > 4_000) { b.state = 'exited'; b.until = now }
@@ -702,6 +716,10 @@ interface Live { pidOf?: Map<string, number> }
 
 /** Cuts a title at a word. */
 const short = (t: string) => (t.length <= 60 ? t : `${t.slice(0, 60).replace(/[\s,.;:]+\S*$/, '')}…`)
+/** What the list of programs shows of a tool server's command: npx runs as "npm exec", without its own flags. */
+export const launched = (desc: string) => desc.replace(/^[^:/\\]*: /, '').replace(/^\S*\b(?:npx|bunx|pnpx|npm exec|npm x|pnpm dlx|yarn dlx|pnpm exec)(?:\.cmd|\.exe)?\s+(?:(?:-y|--yes|-q|--quiet|--)\s+)*/, '').replace(/…$/, '')
+/** Programs Codex starts for its own use, at any time. */
+const OWN_HELPER = /\bcodex-code-mode-host\b|\bnode_repl\b/
 const squash = (t: string) => t.replace(/[\s'"\\]+/g, '')
 const tail = (t: string) => (t.length > STEP_LIMITS.detail ? `${t.slice(0, STEP_LIMITS.detail / 2)}\n[...]\n${t.slice(-STEP_LIMITS.detail / 2)}` : t)
 function summary(step: Step, ok: boolean, text: string): string | undefined {

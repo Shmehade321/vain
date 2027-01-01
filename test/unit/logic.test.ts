@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { explain } from '../../src/service/causes.ts'
 import { Detector, signature } from '../../src/service/detector.ts'
+import { launched } from '../../src/service/manager.ts'
 import { pick, type Choice } from '../../src/shared/picker.ts'
 import { plain, reveal } from '../../src/shared/format.ts'
 import { clean, DEFAULTS } from '../../src/shared/settings.ts'
@@ -52,6 +53,11 @@ describe('choosing tools', () => {
     expect(on('fix the flaky checkout test')).toEqual(['playwright']); expect(on('Add a column to orders')).toEqual(['postgres'])
     expect(on('ship the new release')).toEqual(['release-notes']); expect(on('render the customer header')).toEqual(['invoice-pdf']); expect(on('rename a variable')).toEqual([])
   })
+  test('common words do not load what has little to do with the task', () => {
+    const more: Choice[] = [['legal:compliance-check', 'Check a plan against the rules'], ['legal:vendor-check', 'Check agreements and test terms'], ['chrome-devtools', 'Drive a page']].map(([name, desc]) => ({ id: 'y:' + name, kind: 'skill', name: name!, desc: desc! }))
+    const names = (t: string) => pick(t, [...kit, ...more]).filter((k) => k.on).map((k) => k.name)
+    expect(names('Fix the total in cart.js, then run npm test to check it')).toEqual([]); expect(names('run a compliance check')).toEqual(['legal:compliance-check']); expect(names('take a screenshot in the browser')).toEqual(['playwright', 'chrome-devtools'])
+  })
   test('whole words only', () => { expect(on('enter the contest')).toEqual([]) })
   test('one weak word in a description is not enough', () => { expect(on('customer page title typo').includes('invoice-pdf')).toBe(false) })
   test('the person wins', () => {
@@ -70,4 +76,8 @@ test('terminal codes are removed and hidden characters shown', () => {
 test('settings survive anything', () => {
   for (const x of [null, 5, 'a', [], { loopCount: 'x', savings: 3, recents: 7 }]) expect(clean(x)).toEqual(DEFAULTS)
   expect(clean({ loopCount: 0, budget: 1e99, savings: { trim: false } })).toMatchObject({ loopCount: 2, budget: 10_000_000, savings: { trim: false, pick: true } })
+})
+test('a tool server is known by what the list of programs shows', () => {
+  expect(launched('Yours: npx -y @playwright/mcp@latest --port 1')).toBe('@playwright/mcp@latest --port 1'); expect(launched('npx.cmd some-server')).toBe('some-server'); expect(launched('node /x/npx-thing.js')).toBe('node /x/npx-thing.js')
+  expect(launched('C:\\tools\\npx.cmd --yes srv')).toBe('srv'); expect(launched('/usr/bin/uvx git')).toBe('/usr/bin/uvx git')
 })

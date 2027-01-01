@@ -77,14 +77,14 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
 
 const MARK = { added: 'New', changed: '', deleted: 'Deleted', renamed: 'Renamed' }
 function Changes({ s }: { s: SessionState }) {
-  const [files, setFiles] = useState<FileDiff[]>(), [message, setMessage] = useState(s.title), [sure, setSure] = useState<string>(), [busy, setBusy] = useState(false), [include, setInclude] = useState<string[]>([])
+  const [files, setFiles] = useState<FileDiff[]>(), [message, setMessage] = useState(s.title.replace(/…$/, '')), [sure, setSure] = useState<string>(), [busy, setBusy] = useState(false), [include, setInclude] = useState<string[]>([])
   useEffect(() => { let on = true; const t = setTimeout(() => void attempt(async () => { const f = await call('session.changes', { id: s.id }); if (on) setFiles(f) }), files ? 400 : 0); return () => { on = false; clearTimeout(t) } }, [s.id, s.snapshot.n])
   const skipped = s.snapshot.skipped ?? [], some = !!files && (files.length > 0 || skipped.length > 0)
   const c = sessionCode(s), idle = c === 'ready' || c === 'stopped' || c === 'failed'
   const archive = async (force: boolean) => { setBusy(true); try { await call('session.archive', { id: s.id, force }); toast('Archived. The branch is still in your repository.') } catch (e) { if ((e as { code: string }).code === 'uncommitted') setSure((e as Error).message); else toast((e as Error).message, true) } setBusy(false) }
   const committed = !!s.committed && !include.length
   return <>
-    <p class="hint">{files === undefined ? 'Loading' : files.length ? `${plural(files.length, 'file')} changed since the start, on ${s.branch}` : 'No files changed yet.'}</p>
+    <p class="hint">{files === undefined ? 'Loading' : files.length ? `${plural(files.length, 'file')} changed on ${s.branch}` : 'No files changed yet.'}</p>
     {files?.map((f) => <details class="file" key={f.path} open={files.length <= 6}><summary><span class="mono">{f.old ? `${f.old} to ` : ''}{f.path}</span>{MARK[f.status] && <span>{MARK[f.status]}</span>}{f.binary ? <span>Binary</span> : <><span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></>}</summary>
       <div class="diff" tabIndex={0} role="region" aria-label={`Changes in ${f.path}`}>{f.hunks.split('\n').slice(0, 800).map((l, i) => <div key={i} class={l[0] === '+' ? 'plus' : l[0] === '-' ? 'minus' : l[0] === '@' ? 'at' : ''}>{l || ' '}</div>)}{(f.cut || f.hunks.split('\n').length > 800) && <div class="at">The rest is not shown. Open the file in your editor.</div>}</div></details>)}
     {skipped.length > 0 && <fieldset class="skipped"><legend>Left out of the commit</legend><p class="hint">These look like secrets, are over 5 MB, or are Git repositories of their own. Vain cannot restore them. Tick what you want to commit.</p>

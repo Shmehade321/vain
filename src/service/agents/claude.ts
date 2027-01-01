@@ -5,7 +5,7 @@ import type { Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { direct } from '../find.ts'
 import { hashFile } from '../git.ts'
-import { own } from '../paths.ts'
+import { inside, own } from '../paths.ts'
 import { endTree } from '../procs.ts'
 import { mayTrim, trim } from '../trim.ts'
 import { instructions } from '../trust.ts'
@@ -139,6 +139,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     return { hookSpecificOutput: { hookEventName: 'PostToolUse', ...(updated ? { updatedToolOutput: updated } : {}), ...(additionalContext ? { additionalContext } : {}) } }
   }
 
+  const refused = new Set<string>()
   const canUseTool: CanUseTool = async (tool, i, c) => {
     const agent = c.agentID ?? 'main', d = describe(tool, i, o.dir)
     if (tool === 'AskUserQuestion') {
@@ -148,15 +149,17 @@ export function startClaude(o: RunOptions, host: Host): Run {
     }
     if (tool === 'ExitPlanMode') {
       const a = await host.ask({ agent, kind: 'plan', title: 'Approve this plan?', body: str(i.plan), canAlways: false })
+      if (!a.allow) refused.add(c.toolUseID)
       return a.allow ? { behavior: 'allow', updatedInput: i } : { behavior: 'deny', message: a.text || 'The person wants to change the plan. Ask what to change.' }
     }
     const command = tool === 'Bash' || tool === 'PowerShell'
     const suggestions = c.suppressAlwaysAllowRule ? [] : (c.suggestions ?? [])
     const a = await host.ask({
       agent, kind: command ? 'command' : 'tool', title: command ? 'Run this command?' : (c.title ?? `Allow "${d.verb} ${oneLine(d.text, 80)}"?`),
-      body: reveal(command ? str(i.command) : JSON.stringify(i, null, 2)), reason: c.blockedPath ? `It reaches outside the session folder: ${c.blockedPath}` : (str(i.description) || c.description),
+      body: reveal(command ? str(i.command) : JSON.stringify(i, null, 2)), reason: c.blockedPath && !inside(o.dir, path.resolve(o.dir, c.blockedPath)) ? `It reaches outside the session folder: ${c.blockedPath}` : (str(i.description) || c.description),
       canAlways: suggestions.length > 0, risky: c.defaultToNo,
     })
+    if (!a.allow) refused.add(c.toolUseID)
     if (!a.allow) return { behavior: 'deny', message: a.text || 'The person refused this. Do not try it another way; continue without it or explain what you need.' }
     return { behavior: 'allow', updatedInput: i, ...(a.always ? { updatedPermissions: suggestions.map((u): PermissionUpdate => ({ ...u, destination: 'session' })) } : {}) }
   }
@@ -219,7 +222,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
       if (m.type === 'assistant') { clearTimeout(blank); assistant(m) }
       else if (m.type === 'user' && Array.isArray(m.message.content)) {
         // A refused step never reaches the after-step hook, so close it here.
-        for (const c of m.message.content) if (c.type === 'tool_result') { const w = open.get(c.tool_use_id); if (w) { open.delete(c.tool_use_id); before.delete(c.tool_use_id); host.itemDone(w.agent, c.tool_use_id, { ok: !c.is_error, res: c.is_error ? oneLine(textOf(c.content), 160) : undefined, detail: textOf(c.content).slice(0, 4_000), sent: estimate(textOf(c.content)) }) } }
+        for (const c of m.message.content) if (c.type === 'tool_result') { const w = open.get(c.tool_use_id); if (w) { open.delete(c.tool_use_id); before.delete(c.tool_use_id); host.itemDone(w.agent, c.tool_use_id, { ...(refused.delete(c.tool_use_id) ? { refused: true } : {}), ok: !c.is_error, res: c.is_error ? oneLine(textOf(c.content), 160) : undefined, detail: textOf(c.content).slice(0, 4_000), sent: estimate(textOf(c.content)) }) } }
       } else if (m.type === 'rate_limit_event') {
         const r = m.rate_limit_info, what = ({ five_hour: '5-hour limit', seven_day: 'Weekly limit' } as Record<string, string>)[r.rateLimitType ?? ''] ?? 'Plan limit'
         host.limits(what, r.utilization === undefined ? undefined : Math.round(r.utilization <= 1 ? r.utilization * 100 : r.utilization), r.resetsAt ? r.resetsAt * 1000 : undefined)

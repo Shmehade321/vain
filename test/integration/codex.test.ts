@@ -51,6 +51,26 @@ describe('real Codex', () => {
     m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false)
   })
 
+  it('undoes only what is not committed, and can commit work that takes back a commit', async () => {
+    const id = await begin((b) => (outs(b) ? { text: 'done' } : { tools: [patch('*** Add File: new.js\n+hi')] })); const stop = approve(id); await finished(id); stop()
+    await m.commit(id, 'add new.js'); await expect(m.resolve(id, 'main', 'undo')).rejects.toThrow('since the last commit'); expect(fs.existsSync(path.join(s(id).dir, 'new.js'))).toBe(true)
+    fs.rmSync(path.join(s(id).dir, 'new.js')); expect(await m.changes(id)).toMatchObject([{ path: 'new.js', status: 'deleted' }])
+    await m.commit(id, 'take it back'); expect(await m.changes(id)).toEqual([])
+  })
+
+  it('gives Codex the words typed with a refusal, in the same turn', async () => {
+    const id = await begin((b) => (JSON.stringify(b.input).includes('Use rg instead') ? { text: 'using rg' } : outs(b) ? { text: 'gave up' } : { tools: [run('touch asked')] }))
+    const ask = await until(() => s(id).asks[0], 'the question'); m.answer(id, ask.id, 'deny', 'Use rg instead'); await finished(id)
+    expect(main(id).items.at(-1)!.text).toBe('using rg'); expect(main(id).items.find((i) => i.verb === 'Ran')).toMatchObject({ ok: false, refused: true }); expect(main(id).items.filter((i) => i.kind === 'user').map((i) => i.text)).toContain('Use rg instead')
+    expect(api.reqs.length).toBe(2)
+  })
+
+  it('lets go of an agent that only keeps its tool servers', async () => {
+    fs.appendFileSync(path.join(w.home, '.codex/config.toml'), '[mcp_servers.unlisted]\ncommand = "sh"\nargs = ["-c", "cat; true"]\n')
+    const id = await begin(() => ({ text: 'ok', wait: 3000 })); await finished(id)
+    const p = await until(() => m.procs().find((x) => x.state === 'running'), 'the server on the list'); expect(p.kind).toBe('server'); expect(m.busy()).toBe(false)
+  })
+
   it('holds a loop, then continues with the words of the person', async () => {
     const id = await begin((b) => JSON.stringify(b.input).includes('Use port 4100') ? { text: 'fixed' } : { tools: [run('echo "Error: port in use"; exit 3')] }); const stop = approve(id)
     await until(() => main(id).stop, 'the hold'); expect(main(id).stop!.cause).toBe('loop'); await new Promise((r) => setTimeout(r, 800)); const n = api.reqs.length; await new Promise((r) => setTimeout(r, 1000)); expect(api.reqs.length).toBe(n); expect(main(id).code).toBe('held')

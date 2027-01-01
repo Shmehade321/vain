@@ -1,5 +1,6 @@
 import type { AgentKind } from '../shared/events.ts'
 import { AGENT } from './store.ts'
+import codex from '../../assets/agents/codex.svg'
 
 const Line = ({ d, size = 14, width = 1.5 }: { d: string; size?: number; width?: number }) => <svg class="ico" aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width={width} stroke-linecap="round" stroke-linejoin="round"><path d={d} /></svg>
 
@@ -20,7 +21,9 @@ export const StepIcon = ({ verb }: { verb: string }) => <Line d={STEP.find(([r])
 export const Folder = () => <Line size={13} d="M2 4.5V12.5h12V5.5H8L6.5 3.5H2z" />
 export const Branch = () => <Line size={13} d="M4.5 5.5v5M4.5 5.5a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM4.5 13.9a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM11.5 6.9a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM11.5 6.9c0 2.3-3 2.1-7 3.6" />
 
-/** Vain's own signs for the two agents, not the makers' logos: rays for Claude Code, a prompt for Codex. */
-const AGENT_SIGN: Record<AgentKind, string> = { claude: 'M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11', codex: 'M3 4l4.5 4L3 12M8.5 12.5H13.5' }
-export const AgentIcon = ({ k, size = 12 }: { k: AgentKind; size?: number }) => <Line d={AGENT_SIGN[k]} size={size} width={2} />
+/**
+ * Codex shows its maker's own icon, unchanged, because OpenAI's rules allow that to name its product and forbid a lookalike.
+ * Claude Code shows vain's own sign, because Anthropic's logos need its written permission.
+ */
+export const AgentIcon = ({ k, size = 12 }: { k: AgentKind; size?: number }) => k === 'codex' ? <img class="ico" src={codex} alt="" width={size + 4} height={size + 4} /> : <Line d="M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11" size={size} width={2} />
 export const AgentTag = ({ k }: { k: AgentKind }) => <span class={`tag ${k}`}><AgentIcon k={k} />{AGENT[k]}</span>

@@ -32,9 +32,9 @@ let at = head.length
 sizes.forEach((n, i) => { const o = 6 + 16 * i; head.writeUInt8(n % 256, o); head.writeUInt8(n % 256, o + 1); head.writeUInt16LE(1, o + 4); head.writeUInt16LE(32, o + 6); head.writeUInt32LE(pics[i].length, o + 8); head.writeUInt32LE(at, o + 12); at += pics[i].length })
 fs.writeFileSync('assets/icon.ico', Buffer.concat([head, ...pics]))
 
-// macOS: the length and a code for each picture. Its icons keep an empty edge.
+// macOS: the length and a code for each picture. Codes icp4 and icp5 stay out, because Finder draws a PNG there as noise. Its icons keep an empty edge.
 const parts = []
-for (const [code, n] of [['icp4', 16], ['icp5', 32], ['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024], ['ic11', 32], ['ic12', 64], ['ic13', 256], ['ic14', 512]]) {
+for (const [code, n] of [['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024], ['ic11', 32], ['ic12', 64], ['ic13', 256], ['ic14', 512]]) {
   const b = await mac(n), h = Buffer.alloc(8); h.write(code, 'latin1'); h.writeUInt32BE(b.length + 8, 4); parts.push(h, b)
 }
 const all = Buffer.concat(parts), top = Buffer.alloc(8); top.write('icns', 'latin1'); top.writeUInt32BE(all.length + 8, 4)

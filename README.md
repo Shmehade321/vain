@@ -54,8 +54,8 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Limits worth knowing
 
-- By default an agent asks before each command, unless your own Claude Code or Codex rules allow it. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
-- Undo restores files the agent changed with its edit tools. It does not undo what its commands did, and it leaves a file alone if something else changed it since.
+- By default an agent asks before commands. Claude Code and Codex run some commands that only read without asking, and your own rules for them can allow more. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
+- Undo restores files the agent changed with its edit tools. It does not undo what its commands did or what you have committed, and it leaves a file alone if something else changed it since.
 - Claude Code does not let vain trim the output of a command that failed. For Codex, vain sets Codex's own output limit.
 - Files git ignores are not in the new copy. Vain offers to copy `.env` files and to run your install command.
 - A repository can bring settings that run programs. Vain shows them first and leaves them out until you allow them.
@@ -77,3 +77,5 @@ Thirty tasks show a large drop in quality, not a small one.
 - [Contributing](CONTRIBUTING.md)
 
 Vain is under the [MIT license](LICENSE). The Claude Agent SDK it includes is under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance).
+
+Vain is an independent project. OpenAI and Anthropic do not make, sponsor or endorse it. Codex and its icon belong to OpenAI, and Claude Code belongs to Anthropic. The icon in `assets/agents/` only names the product it stands for, is shown unchanged, and is not covered by vain's license.

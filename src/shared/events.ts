@@ -50,6 +50,8 @@ export interface Item {
   text: string
   cat: Cat
   ok?: boolean
+  /** The person said no, so it never happened. */
+  refused?: boolean
   res?: string
   /** Estimated tokens the agent received, and what they would have been untrimmed. */
   sent?: number

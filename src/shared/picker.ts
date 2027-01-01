@@ -2,7 +2,7 @@ import type { KitItem } from './events.ts'
 
 /** Words that suggest a well-known server or skill even when its description does not say so. */
 const HINTS: [RegExp, string[]][] = [
-  [/playwright|puppeteer|cypress|browser|chrome/i, ['e2e', 'flaky', 'browser', 'screenshot', 'checkout', 'page', 'click', 'spec', 'test']],
+  [/playwright|puppeteer|cypress|browser|chrome/i, ['e2e', 'flaky', 'browser', 'screenshot', 'checkout', 'click']],
   [/postgres|mysql|sqlite|supabase|database|\bdb\b|prisma/i, ['database', 'sql', 'schema', 'migration', 'column', 'table', 'query', 'index']],
   [/figma|sketch/i, ['figma', 'design', 'mockup', 'pixel']],
   [/github|gitlab/i, ['issue', 'pull', 'pr', 'review', 'release', 'workflow']],
@@ -11,6 +11,8 @@ const HINTS: [RegExp, string[]][] = [
   [/release|deploy|publish/i, ['release', 'deploy', 'publish', 'ship', 'version']],
   [/docs?\b|context7/i, ['docs', 'documentation', 'readme']],
 ]
+/** Words so common in a task that one of them in a name says little. */
+const WEAK = new Set('check test review build data page plan search spec app report response summary brief design debug analysis request open run finish skill branch track monitor session start context tool agent create support request project system service'.split(' '))
 const STOP = new Set('the and for with from that this into when then than them they have has had are was were will would should could use uses used using user users make makes made add adds added new all any not but can you your our its it a an of to in on at by or is be do does fix fixes update change changes code file files work works need needs want please also only just more some each every tool tools skill skills task tasks run runs help helps create creates write writes read reads about like get gets set sets server project over under after before again once where when while there here because same first last next still now then both between during through without within only also even very much many most less than how what which who why does done show shows give gives take takes keep keeps start starts stop stops finish end list lists item items thing things way ways one two new old good right always never whenever everything something anything must may might instead every so such other others another their his her my me we us'.split(' '))
 
 export const stem = (w: string) => { const x = w.toLowerCase(); if (x.length > 5 && x.endsWith('ing')) return x.slice(0, -3); if (x.length > 4 && x.endsWith('ies')) return x.slice(0, -3) + 'y'; if (x.length > 4 && /(ches|shes|xes|sses)$/.test(x)) return x.slice(0, -2); if (x.length > 3 && x.endsWith('s') && !x.endsWith('ss')) return x.slice(0, -1); return x }
@@ -29,10 +31,12 @@ export function pick(task: string, kit: Choice[], remembered: Record<string, boo
     const hit = (list: string[]) => list.map((w) => said.get(stem(w))).filter((w): w is string => !!w)
     const name = hit(words(k.name.replace(/([a-z])([A-Z])/g, '$1 $2')))
     const hint = hit(HINTS.filter(([re]) => re.test(k.name)).flatMap(([, w]) => w))
-    const first = name[0] ?? hint[0]
+    // A common word counts when the name has nothing else, or when another word of the task fits too.
+    const all = new Set(words(k.name.replace(/([a-z])([A-Z])/g, '$1 $2')).map(stem)), same = new Set(name.map(stem))
+    const first = name.find((w) => !WEAK.has(stem(w))) ?? (same.size > 1 || (same.size === 1 && all.size === 1) ? name[0] : undefined) ?? hint[0]
     if (first) return { ...k, on: true, why: `You wrote “${first}”` }
     const desc = [...new Set(hit(words(k.desc)))]
-    if (desc.length >= 2) return { ...k, on: true, why: `You wrote “${desc[0]}” and “${desc[1]}”` }
+    if (desc.length >= 2 && desc.some((w) => !WEAK.has(stem(w)))) return { ...k, on: true, why: `You wrote “${desc[0]}” and “${desc[1]}”` }
     return { ...k, on: false, why: 'Left out: nothing in the task mentions it' }
   })
 }
