@@ -1,7 +1,6 @@
-import type { AgentKind, Stop, StopAction } from '../shared/events.ts'
+import { AGENT_NAME, type AgentKind, type Stop, type StopAction } from '../shared/events.ts'
 import { bytes, oneLine, plain } from '../shared/format.ts'
 
-export const AGENT_NAME: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex' }
 export interface Ended {
   agent: AgentKind
   code?: number | null
@@ -29,6 +28,7 @@ export function explain(e: Ended): Stop {
   if (e.lastCommand) proof.push({ a: 'Last command', b: oneLine(e.lastCommand, 300) })
   const make = (cause: Stop['cause'], head: string, text: string, actions: StopAction[] = ['resume'], draft?: string): Stop => ({ cause, head, text, actions, draft, proof: [...proof, ...last.map((l, i) => ({ a: i ? '' : 'It said', b: oneLine(l, 400) }))] })
   const kind = e.reported?.kind ?? '', status = e.reported?.status
+  if (kind === 'unasked') return { cause: 'unasked', head: `${name} took a step without asking`, text: 'Vain tells it to ask before every command and every change, and this time it did not. Vain ended it, so nothing more runs. Look at what the step did before you resume.', actions: ['resume'], proof: [{ a: 'Step', b: oneLine(e.reported!.message, 400) }] }
   if (HEAP.test(said)) return make('memory', `${name} ran out of memory`, 'It reported that it could not get more memory. Files it had already changed are still there.')
   if (/sandbox (is )?(required|enabled|not (available|supported))/i.test(said)) return make('start', `${name}'s sandbox is not available here`, 'You chose to run commands in its sandbox, and it refused to start without one. Install what it asks for, or let it ask you before each command instead.', ['ask-first', 'resume'])
   if (/^(authentication_failed|oauth_org_not_allowed|unauthorized)$/i.test(kind) || status === 401 || (!kind && AUTH.test(said))) return e.agent === 'claude' ? make('signedout', 'Claude did not accept the API key', 'Check the key in Settings, then resume.', ['settings', 'resume']) : make('signedout', `${name} is not signed in`, 'The provider refused its sign-in. Sign in again, or add an API key in Settings, then resume.', ['signin', 'settings', 'resume'])

@@ -62,6 +62,7 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
     case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window, cost: e.usage.cost ?? a.usage.cost, exact: e.usage.exact ?? a.usage.exact } })); break
     case 'snapshot': next.snapshot = { n: e.n, commit: e.commit, files: e.files, plus: e.plus, minus: e.minus, skipped: e.skipped }; if (e.n !== s.snapshot.n) next.committed = undefined; break
     case 'ask': next.asks = [...s.asks.filter((a) => a.id !== e.ask.id), e.ask]; break
+    case 'askNote': next.asks = s.asks.map((a) => (a.id === e.id ? { ...a, note: e.note } : a)); break
     case 'answered': next.asks = s.asks.filter((a) => a.id !== e.id); break
     case 'stop':
       agent(e.agent, (a) => ({ ...a, code: ['loop', 'outside', 'budget'].includes(e.stop.cause) ? 'held' : 'failed', to: ['loop', 'outside', 'budget'].includes(e.stop.cause) ? undefined : e.t, stop: e.stop, now: e.stop.head }))

@@ -2,14 +2,17 @@
 
 export const SCHEMA = 1
 
-export type AgentKind = 'claude' | 'codex'
+export const AGENTS = ['claude', 'codex', 'antigravity'] as const
+export type AgentKind = (typeof AGENTS)[number]
+/** The names people know the programs by. */
+export const AGENT_NAME: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 export type Approvals = 'ask' | 'sandbox'
 export type Cat = 'files' | 'out' | 'chat'
 export type AgentCode = 'work' | 'held' | 'paused' | 'done' | 'stopped' | 'failed'
 
 export type Cause =
   | 'exited' | 'memory' | 'killed' | 'signedout' | 'limit' | 'network' | 'start' | 'setup'
-  | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unknown'
+  | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unasked' | 'unknown'
 
 export type StopAction = 'continue' | 'redirect' | 'undo' | 'resume' | 'signin' | 'settings' | 'ask-first' | 'retry-setup' | 'skip-setup'
 
@@ -77,6 +80,9 @@ export interface Ask {
   reason?: string
   questions?: Question[]
   canAlways: boolean
+  /** The step it is about, and what changed about it while the question was open. */
+  step?: string
+  note?: string
   risky?: boolean
 }
 
@@ -109,6 +115,7 @@ export type Body =
   | { type: 'usage'; agent: string; usage: Usage }
   | { type: 'snapshot'; n: number; commit: string; files: number; plus: number; minus: number; /** New files vain leaves out until the person decides. */ skipped?: string[] }
   | { type: 'ask'; ask: Ask }
+  | { type: 'askNote'; id: string; note: string }
   | { type: 'answered'; id: string; answer: string }
   | { type: 'stop'; agent: string; stop: Stop }
   | { type: 'cleared'; agent: string; how: string }

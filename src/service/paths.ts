@@ -22,7 +22,7 @@ export function own(dir: string, p: string): boolean {
   const rel = path.relative(real(path.resolve(dir)), real(path.resolve(dir, p)))
   // Windows also reaches a file by a short name, or with dots and spaces at the end.
   if (process.platform === 'win32' && /~\d|[. ]([\\/]|$)|:/.test(rel)) return false
-  return inside(dir, p) && !/(^|[\\/])(\.git|\.claude|\.codex|\.agents|\.vscode|\.husky|\.mcp\.json)([\\/]|$)/i.test(rel)
+  return inside(dir, p) && !/(^|[\\/])(\.git|\.claude|\.codex|\.agents?|_agents?|\.gemini|\.vscode|\.husky|\.mcp\.json)([\\/]|$)/i.test(rel)
 }
 
 /** True when `p` is `dir` or inside it, after resolving links on the part that exists. */

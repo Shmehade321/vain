@@ -37,6 +37,8 @@ export interface Host {
   edited(agent: string, path: string, before: string | null, after: string | null): void
   ask(ask: Omit<Ask, 'id'>): Promise<Answer>
   /** Withdraws the questions of an agent that can no longer use the answer. */
+  /** Adds a line to the open question about a step. */
+  askNote(step: string, note: string): void
   unask(agent: string): void
   /** What a file held before the step that just ran, as a Git object id. */
   had(path: string): Promise<string | null>

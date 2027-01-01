@@ -2,19 +2,20 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { STEP_LIMITS } from './limits.ts'
-import type { AgentKind, Ask, Body, KitItem, Stop, VainEvent } from '../shared/events.ts'
+import { AGENT_NAME, AGENTS, type AgentKind, type Ask, type Body, type KitItem, type Stop, type VainEvent } from '../shared/events.ts'
 import { clip, estimate, oneLine, plain, plural, tokens } from '../shared/format.ts'
 import { type AgentInfo, type FileDiff, type Limits, type NewSession, type Proc, type Push, UserError } from '../shared/protocol.ts'
 import { clean, DEFAULTS, type Settings } from '../shared/settings.ts'
 import { alive, sessionCode, type SessionState } from '../shared/state.ts'
+import { startAntigravity } from './agents/antigravity.ts'
 import { claudeSkills, startClaude } from './agents/claude.ts'
 import { startCodex } from './agents/codex.ts'
 import type { Answer, Host, Outcome, Run, RunOptions, Step } from './agents/types.ts'
-import { AGENT_NAME, explain, type Ended } from './causes.ts'
+import { explain, type Ended } from './causes.ts'
 import { claudeCatalog, claudeHome, hide } from './catalog.ts'
 import { codexCatalog } from './accounts.ts'
 import { Detector, type Failure } from './detector.ts'
-import { loginEnv, paid } from './find.ts'
+import { loginEnv, paid, PROGRAM } from './find.ts'
 import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits, unpin } from './git.ts'
 import { handover } from './handover.ts'
 import { inside } from './paths.ts'
@@ -24,6 +25,7 @@ import { copyFiles, runSetup } from './setup.ts'
 import { loadSdk } from './sdk.ts'
 import type { Store } from './store.ts'
 
+const START: Record<AgentKind, (o: RunOptions, host: Host) => Run> = { claude: startClaude, codex: startCodex, antigravity: startAntigravity }
 const CONTINUE = 'Continue where you left off. Check the current state of the files first.'
 const BAD_LINE = /error|fail|fatal|panic|exception|not found|cannot|denied|timed? ?out|✗|×/i
 
@@ -149,6 +151,8 @@ export class Manager {
         if (c?.found && c.path) void this.skills(c.path, env, repo)
         return claudeCatalog(repo, env)
       }
+      // Antigravity loads everything it has. It gives other apps no way to choose.
+      if (agent === 'antigravity') return { kit: [], servers: {} }
       const a = this.agents.find((x) => x.kind === 'codex')
       return a?.found && a.path ? codexCatalog(a.path, env, repo, this.trusted('codex', repo)) : { kit: [], servers: {} }
     })()
@@ -173,7 +177,7 @@ export class Manager {
     return [...new Set([repo, dir])].every((d) => covers(this.settings.repos[repo]?.trust?.[agent], brought(d, agent).print))
   }
 
-  brings(repo: string) { const of = (a: AgentKind) => ({ ...brought(repo, a), allowed: this.trusted(a, repo) }); return { claude: of('claude'), codex: of('codex') } }
+  brings(repo: string) { const of = (a: AgentKind) => ({ ...brought(repo, a), allowed: this.trusted(a, repo) }); return Object.fromEntries(AGENTS.map((a) => [a, of(a)])) as Record<AgentKind, ReturnType<typeof of>> }
 
   // ---- a session's life
 
@@ -182,6 +186,7 @@ export class Manager {
     if (!prompt) throw new UserError('Write what the agent should do first.', 'noprompt')
     const repo = await checkRepo(n.repo), print = brought(repo.root, n.agent).print
     if (n.trust !== undefined && !covers(n.trust, print)) throw new UserError('The settings this repository brings changed since you looked at them. Look at the list again.', 'changed')
+    if (n.agent === 'antigravity' && !this.trusted(n.agent, repo.root) && !covers(n.trust, print)) throw new UserError('Antigravity always runs the settings a repository brings. Allow them first, or choose another agent.', 'untrusted')
     const id = randomBytes(5).toString('hex'), title = short(oneLine(prompt.split('\n')[0]!, 200))
     const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '') || 'task'
     const branch = `vain/${slug}-${id.slice(0, 4)}`, dir = path.join(this.store.dir, 'worktrees', id, path.basename(repo.root).replace(/[^\w.-]/g, '-') || 'repo')
@@ -253,8 +258,10 @@ export class Manager {
     const s = this.state(id)
     if (!fs.existsSync(s.dir)) throw new UserError(`The session's folder is gone: ${s.dir}`, 'nodir')
     const info = this.agents.find((a) => a.kind === s.agent), name = AGENT_NAME[s.agent]
-    if (!info?.found || !info.path) return this.fail(id, { cause: 'start', head: `Vain cannot find ${name}`, text: info?.error ? `${info.error}` : `Install ${name}, or choose where it is in Settings, then resume.`, proof: [{ a: 'Looked for', b: info?.path ?? (s.agent === 'claude' ? 'claude' : 'codex') }], actions: ['settings', 'resume'] })
+    if (!info?.found || !info.path) return this.fail(id, { cause: 'start', head: `Vain cannot find ${name}`, text: info?.error ? `${info.error}` : `Install ${name}, or choose where it is in Settings, then resume.`, proof: [{ a: 'Looked for', b: info?.path ?? PROGRAM[s.agent] }], actions: ['settings', 'resume'] })
     if (info.tooOld) return this.fail(id, { cause: 'start', head: `${name} is too old`, text: `Vain needs version ${info.tooOld} or newer to hold and explain agents reliably. Update ${name}, then resume.`, proof: [{ a: 'Installed', b: info.version ?? 'unknown' }], actions: ['settings', 'resume'] })
+    // Claude Code and Codex can leave these settings out. Antigravity cannot, so it does not start at all.
+    if (s.agent === 'antigravity' && !this.trusted(s.agent, s.repo, s.dir)) return this.fail(id, { cause: 'start', head: 'This session has Antigravity settings you have not allowed', text: 'They can run programs without asking, and Antigravity cannot leave them out. Remove them from the session\'s folder and resume. Or allow them in the original folder by starting a new session there.', proof: brought(s.dir, s.agent).what.map((b) => ({ a: b.file, b: b.does })), actions: ['resume'] })
     const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined
     if (this.settings.auth[s.agent] === 'key' && !key && !(s.agent === 'claude' && paid(await loginEnv()))) return this.fail(id, { cause: 'signedout', head: `${name} needs an API key`, text: `${s.agent === 'claude' ? 'Anthropic does not let other apps use a Claude plan. ' : ''}Add a key in Settings, then resume. If you saved one before, open vain's window so that the background service gets it.`, proof: [], actions: ['settings', 'resume'] })
     if (s.agent === 'claude') try { await loadSdk(this.store.dir, () => { if (mine()) this.emit(id, { type: 'now', agent: 'main', now: "Downloading Anthropic's Agent SDK, only this once" }) }) } catch (e) {
@@ -268,7 +275,7 @@ export class Manager {
     if (l.paused) return this.launch(id, l, turn, mine)
     const token = randomBytes(6).toString('hex')
     l.runs.push(token)
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, approvals: s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent === 'claude' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     const gone = s.agent === 'claude' && found ? s.kit.filter((k) => k.kind === 'mcp' && k.on && !servers[k.id]) : []
     if (gone.length) {
       this.emit(id, { type: 'kit', kit: s.kit.map((k) => (gone.includes(k) ? { ...k, on: false, why: 'Not loaded: it was changed or removed since you turned it on' } : k)) })
@@ -279,7 +286,7 @@ export class Manager {
     if (main.code !== 'work' || main.stop) this.emit(id, { type: 'cleared', agent: 'main', how: 'Starting' })
     else this.emit(id, { type: 'now', agent: 'main', now: `Starting ${name}` })
     l.ran = false
-    l.run = (s.agent === 'claude' ? startClaude : startCodex)(o, this.host(id, turn))
+    l.run = START[s.agent](o, this.host(id, turn))
     for (const u of l.unsent) u.given = false
     l.run.send(this.waiting(l) || CONTINUE)
   }
@@ -327,6 +334,7 @@ export class Manager {
         l.asks.set(ask.id, resolve)
         emit({ type: 'ask', ask })
       }),
+      askNote: (step, note) => { if (mine()) for (const a of this.state(id).asks) if (a.step === step) emit({ type: 'askNote', id: a.id, note }) },
       unask: (agent) => { if (mine()) this.unask(id, agent, 'No longer needed') },
       had: async (file) => { try { return await l.snaps.had(file) } catch { return 'unknown' } },
       bg: (b) => { const was = l.bg.get(b.id); l.bg.set(b.id, { ...was, ...b, command: b.command || was?.command || '', log: b.log ?? was?.log, since: was?.since ?? Date.now(), until: b.state === 'exited' ? Date.now() : undefined }); void this.poll() },
@@ -342,7 +350,9 @@ export class Manager {
 
   private async before(id: string, step: Step): Promise<{ deny?: string; allow?: boolean }> {
     const s = this.state(id)
-    if (!step.writes || inside(s.dir, step.writes) || this.agentOwnFolder(await loginEnv(), step.writes)) return {}
+    if (!step.writes || inside(s.dir, step.writes)) return {}
+    // Claude Code lets these through by itself. Antigravity asks about them, because vain makes it ask about everything.
+    if (this.agentOwnFolder(await loginEnv(), step.writes)) return { allow: s.agent === 'antigravity' }
     this.holdFor(id, step.agent, {
       cause: 'outside', head: 'Wants to change a file outside its folder', text: 'The file is not part of this session, so vain held the step before it happened. Nothing was changed.',
       proof: [{ a: 'File', b: step.writes }, { a: 'Session folder', b: s.dir }], actions: ['redirect', 'continue'],
@@ -350,8 +360,9 @@ export class Manager {
     }, false)
     return new Promise((r) => this.at(id).waits.set(step.agent, r))
   }
-  /** Claude Code keeps its own plans, notes and scratch files outside the project. */
+  /** Claude Code and Antigravity keep their own plans, notes and scratch files outside the project. */
   private agentOwnFolder(env: Record<string, string>, file: string) {
+    if (env.HOME ?? env.USERPROFILE) { const gemini = path.join((env.HOME ?? env.USERPROFILE)!, '.gemini'), r = path.relative(gemini, file).split(path.sep); if (/^antigravity/.test(r[0]!) && r[1] === 'brain') return inside(path.join(gemini, r[0]!, 'brain'), file) }
     return ['plans', 'projects'].some((d) => inside(path.join(claudeHome(env), d), file)) || /^(\/private)?\/tmp\/claude-[^/]*\//.test(file)
   }
 
@@ -406,7 +417,7 @@ export class Manager {
     // A message written meanwhile has already started the agent again.
     if (this.live.get(id) !== l || l.turn !== turn) return
     // The program was ended before it saved the conversation. Start again with what vain knows, instead of failing each time.
-    if (this.state(id).native && /no conversation found|no rollout found|thread not found/i.test(`${e.stderr} ${e.reported?.message ?? ''}`)) return this.guard(id, async () => this.anew(id, handover(this.state(id), await this.changes(id)), 'The saved conversation could not be found, so a new one starts here with a short handover'))
+    if (this.state(id).native && /no conversation found|no rollout found|thread not found|failed to read session/i.test(`${e.stderr} ${e.reported?.message ?? ''}`)) return this.guard(id, async () => this.anew(id, handover(this.state(id), await this.changes(id)), 'The saved conversation could not be found, so a new one starts here with a short handover'))
     const recent = this.memory.filter((m) => m.t > Date.now() - 15_000), low = recent.length ? recent.reduce((a, b) => (b.free < a.free ? b : a)) : undefined
     this.fail(id, explain({ ...e, agent: this.state(id).agent, lastCommand: l.lastCommand, memory: low }))
   }

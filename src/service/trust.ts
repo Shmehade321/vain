@@ -41,6 +41,11 @@ export function brought(root: string, agent: AgentKind): Brought {
       const text = read(path.join(root, f)), top = text && /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
       if (text && top) add(f, text, ['hooks', 'allowed-tools'].filter((k) => new RegExp(`^\\s*["']?${k}["']?\\s*:`, 'mi').test(top)))
     }
+  } else if (agent === 'antigravity') for (const d of ['.agents', '.agent', '_agents', '_agent']) for (const f of under(root, d)) {
+    // Skills, rules and workflows are only read. A plugin can hold any of the others.
+    const text = read(path.join(root, f)) ?? '', rest = f.slice(d.length + 1)
+    if (/^(skills|rules|workflows)\//.test(rest)) continue
+    add(f, text, /(^|\/)hooks(\.json$|\/)/.test(rest) ? ['hooks'] : /(^|\/)mcp_config\.json$/.test(rest) ? ['mcp_servers'] : /^plugins/.test(rest) ? ['enabledPlugins'] : /\.json$|^agents\//.test(rest) ? ['Antigravity settings'] : [])
   } else for (const f of under(root, '.codex')) {
     // Skills are only read. Everything else in this folder can start programs or let commands through.
     if (/^\.codex\/(skills|prompts)\//.test(f)) continue

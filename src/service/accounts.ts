@@ -2,8 +2,10 @@ import { type AgentInfo, type Limits, UserError } from '../shared/protocol.ts'
 import { oneLine } from '../shared/format.ts'
 import type { Choice } from '../shared/picker.ts'
 import { limits } from './agents/codex.ts'
-import { Rpc, trust } from './agents/rpc.ts'
+import { Acp, Rpc, trust } from './agents/rpc.ts'
 import { hide } from './catalog.ts'
+import { run } from './exec.ts'
+import { direct } from './find.ts'
 import { endTree } from './procs.ts'
 
 type Env = Record<string, string>
@@ -12,10 +14,14 @@ async function codex<T>(program: string, env: Env, cwd: string, settings: string
   try { await r.hello(); return await f(r) } finally { if (r.child.pid && r.child.exitCode === null) await endTree(r.child.pid) }
 }
 
-/** Asks Codex about its own sign-in. Vain never opens the files where the sign-in is kept. Claude has none here: it needs an API key. */
+/** Asks Codex or Antigravity about its own sign-in. Vain never opens the files where the sign-in is kept. Claude has none here: it needs an API key. */
 export async function account(a: AgentInfo, env: Env, cwd: string): Promise<{ signedIn?: boolean; account?: string; limits?: Limits }> {
-  if (a.kind !== 'codex' || !a.found || !a.path) return {}
+  if (a.kind === 'claude' || !a.found || !a.path) return {}
   try {
+    if (a.kind === 'antigravity') {
+      const d = direct(a.path, env), r = await run(d.cmd, [...d.args, 'login', '--status'], { env, timeout: 20_000 })
+      return r.code === 0 ? { signedIn: true, account: 'Antigravity account' } : /not signed in/i.test(`${r.out}${r.err}`) ? { signedIn: false } : {}
+    }
     return await codex(a.path, env, cwd, [], async (r) => {
       const v = await r.call('account/read', {}, 20_000), who = v.account
       let l: Limits | undefined
@@ -56,8 +62,15 @@ export async function codexCatalog(program: string, env: Env, root: string, trus
   })
 }
 
-/** Starts Codex's own sign-in. Resolves with an address to open, if the program gives one. */
+/** Starts the sign-in of Codex or Antigravity. Resolves with an address to open, if the program gives one. */
 export async function login(a: AgentInfo, env: Env, cwd: string, done: () => void): Promise<{ url?: string }> {
+  if (a.kind === 'antigravity') {
+    // It opens the browser itself, and answers once the person is done there.
+    const r = new Acp(a.path!, env, cwd, [], { note() {}, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() }), close = () => { if (r.child.pid) void endTree(r.child.pid) }
+    await r.hello()
+    r.call('authenticate', { methodId: 'oauth-personal' }, 600_000).then(close, close)
+    return {}
+  }
   if (a.kind !== 'codex') throw new UserError('Claude needs an API key in vain. Add one in Settings.')
   let finish = () => {}
   const r = new Rpc(a.path!, env, cwd, [], { note: (m) => { if (m === 'account/login/completed') finish() }, ask: () => Promise.reject(new Error('Not supported')), exit: () => done() })

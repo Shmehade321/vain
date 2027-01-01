@@ -10,7 +10,6 @@ import { parseArgs } from 'node:util'
 import { inspect } from '../src/service/find.ts'
 import { Manager } from '../src/service/manager.ts'
 import { Store } from '../src/service/store.ts'
-import type { AgentKind } from '../src/shared/events.ts'
 import { tokens, weighted } from '../src/shared/format.ts'
 import { pick } from '../src/shared/picker.ts'
 import { DEFAULTS, type Savings } from '../src/shared/settings.ts'
@@ -58,7 +57,7 @@ export async function attend(m: Manager, id: string, deadline: number): Promise<
   }
 }
 
-export interface Plan { agent: AgentKind; model?: string; savings: string; run: number; task: Task; minutes: number }
+export interface Plan { agent: 'claude' | 'codex'; model?: string; savings: string; run: number; task: Task; minutes: number }
 /** One task from an empty folder to a checked answer. */
 export async function once(p: Plan, base: string, info: Awaited<ReturnType<typeof inspect>>): Promise<Row & { fault?: string }> {
   const work = fs.realpathSync(fs.mkdtempSync(path.join(base, 'run '))), repo = path.join(work, 'shop'), began = Date.now()

@@ -3,7 +3,7 @@ import type { Choice } from './picker.ts'
 import type { SessionState } from './state.ts'
 import type { Settings } from './settings.ts'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 
 export interface Proc { id: string; session: string; command: string; state: 'running' | 'exited'; ok?: boolean; since: number; until?: number; cpu?: number; memory?: number; hasLog: boolean; /** A helper is a program the agent started for itself. */ kind: 'command' | 'server' | 'helper' }
 export interface AgentInfo { kind: AgentKind; found: boolean; path?: string; version?: string; tooOld?: string; signedIn?: boolean; account?: string; envKey: boolean; error?: string; hasKey: boolean }

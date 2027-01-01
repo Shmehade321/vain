@@ -28,7 +28,7 @@ export type World = ReturnType<typeof world>
 /** The environment the agents see: nothing from the machine that runs the tests except the PATH. */
 export function env(w: World, more: Record<string, string> = {}): Record<string, string> {
   // Windows programs need many variables of the system. Only what could change an agent is left out.
-  const system = process.platform === 'win32' ? Object.fromEntries(Object.entries(process.env).filter(([k]) => !/claude|anthropic|openai|codex|^home$|^userprofile$|^path$|vain/i.test(k))) as Record<string, string> : {}
+  const system = process.platform === 'win32' ? Object.fromEntries(Object.entries(process.env).filter(([k]) => !/claude|anthropic|openai|codex|gemini|google|antigravity|agy|^home$|^userprofile$|^path$|vain/i.test(k))) as Record<string, string> : {}
   return { ...system, PATH: process.env.PATH!, HOME: w.home, USERPROFILE: w.home, SHELL: '/bin/sh', CODEX_HOME: path.join(w.home, '.codex'), VAIN_DATA: w.data, VAIN_NO_LOGIN_SHELL: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', TMPDIR: os.tmpdir(), ...more }
 }
 export async function until<T>(f: () => T | undefined | false | null, what: string, ms = 30_000): Promise<T> {

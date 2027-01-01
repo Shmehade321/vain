@@ -36,7 +36,7 @@ test('a changed or strange download is refused and leaves nothing behind', async
   expect(fs.readdirSync(dir)).toEqual([])
 })
 test('only an API key or a cloud provider pays for Claude', () => {
-  expect(clean({ auth: { claude: 'plan', codex: 'plan' } }).auth).toEqual({ claude: 'key', codex: 'plan' })
+  expect(clean({ auth: { claude: 'plan', codex: 'plan' } }).auth).toEqual({ claude: 'key', codex: 'plan', antigravity: 'plan' })
   expect([{}, { CLAUDE_CODE_OAUTH_TOKEN: 'x' }, { ANTHROPIC_AUTH_TOKEN: 'x' }, { CLAUDE_CODE_USE_BEDROCK: '0' }, { CLAUDE_CODE_USE_BEDROCK: '1' }, { ANTHROPIC_API_KEY: 'x' }].map((e) => paid(e as Record<string, string>))).toEqual([false, false, false, false, true, true])
   expect(billed({ PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1' })).toEqual({ PATH: 'p', CLAUDE_CODE_USE_BEDROCK: '1' })
   expect(billed({ PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'x', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_API_KEY: 'old' }, 'new')).toEqual({ PATH: 'p', ANTHROPIC_API_KEY: 'new' })

@@ -1,4 +1,4 @@
-import type { KitItem } from './events.ts'
+import type { AgentKind, KitItem } from './events.ts'
 
 /** Words that suggest a well-known server or skill even when its description does not say so. */
 const HINTS: [RegExp, string[]][] = [
@@ -47,3 +47,6 @@ export function pick(task: string, kit: Choice[], remembered: Record<string, boo
     return { ...k, on: false, why: 'Left out: nothing in the task mentions it' }
   })
 }
+
+/** The agent a new session starts with. The programs are looked up at the same time, so one that is not listed yet may still be found. */
+export const firstAgent = (agents: { kind: AgentKind; found: boolean }[]): AgentKind => (agents.find((a) => a.kind === 'claude')?.found === false && agents.find((a) => a.found)?.kind) || 'claude'

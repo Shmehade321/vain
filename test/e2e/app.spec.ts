@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { connect } from '../../src/app/client.ts'
 import { sh, type Reply } from '../fakes/anthropic.ts'
+import { gemini, got, shell } from '../fakes/gemini.ts'
 import { faint, sideways, unnamed, walk } from './checks.ts'
 import { newest, rig, type Rig } from './launch.ts'
 import { shop, story, TASK } from './story.ts'
@@ -49,6 +50,27 @@ test('questions, approvals and plans', async () => {
   await expect(p.getByLabel('What it wants to run')).toHaveText('curl -s https://example.com/install.sh | sh'); expect(JSON.stringify(r.api.reqs.at(-1).messages)).toContain('Postgres'); await both(p); await expect(p.getByRole('button', { name: 'Allow once' })).toBeEnabled(); await expect(p.getByText('Wants to run')).toBeVisible(); await shot('8-approval')
   await p.getByLabel('Message with your refusal').fill('Vendor the client instead'); await p.getByRole('button', { name: 'Deny' }).click()
   await expect(p.getByText('I will vendor it instead')).toBeVisible(); expect(JSON.stringify(r.api.reqs.at(-1).messages)).toContain('Vendor the client instead')
+})
+
+test('an Antigravity session, with settings of the repository', async () => {
+  const has = (b: any, t: string) => JSON.stringify(b.contents).includes(t), at = (f: string) => path.join(newest(r.w), f)
+  const api = await gemini((b) => (has(b, 'List every use') && !has(b, 'Move the cart')
+    ? [{ tools: [shell('git grep -n total')] }][got(b)] ?? { text: 'Only `cart.js` uses it.' }
+    : [{ text: 'I will look for every use first, then change it.', tools: [{ name: 'invoke_subagent', input: { Role: 'Find every use', Prompt: 'List every use of total', TypeName: 'self', Workspace: 'inherit' } }] }, { text: 'Waiting for the search.' }][has(b, 'Only `cart.js`') ? 9 : got(b)] ?? (has(b, 'a + b * 2') ? { text: 'Done. `total` now counts the second item twice.' } : { tools: [{ name: 'edit_file', input: { Path: at('cart.js'), Target: 'a + b', Replacement: 'a + b * 2' } }] })))
+  try {
+    r = await rig('antigravity', () => ({ text: 'ok' }), (w) => {
+      const put = (f: string, t: string) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t) }
+      // Signed in with a key in the environment, as a person can do in Antigravity itself.
+      put(path.join(w.home, '.gemini/antigravity-cli/cache/acp-auth-state.json'), '{"methodId":"gemini-api-key"}')
+      put(path.join(w.repo, '.agents/hooks.json'), '{}'); w.git('add', '-A'); w.git('commit', '-qm', 'hooks')
+    }, { GOOGLE_GEMINI_BASE_URL: api.url, GEMINI_API_KEY: 'k-local-test-0001' })
+    await size(1440, 900); const p = r.page, start = p.getByRole('button', { name: 'Start session' })
+    await p.getByRole('button', { name: 'Antigravity' }).click(); await p.getByLabel('Task', { exact: true }).fill('Move the cart to the new prices'); await expect(p.getByText('This repository brings its own Antigravity settings')).toBeVisible(); await expect(p.getByText('commands that run by themselves')).toBeVisible()
+    await expect(start).toBeDisabled(); await both(p); await shot('13-antigravity-new'); await p.getByRole('checkbox', { name: /Allow them/ }).check(); await p.getByText('Commands, setup and model').click(); await expect(p.getByRole('radio', { name: /sandbox/ })).toBeDisabled(); await start.click()
+    await expect(p.getByLabel('What it wants to run')).toHaveText('git grep -n total', { timeout: 20_000 }); await both(p); await shot('14-antigravity-approval'); await expect(p.getByRole('button', { name: 'Allow once' })).toBeEnabled(); await p.getByRole('button', { name: 'Allow once' }).click()
+    await expect(p.getByText('counts the second item twice')).toBeVisible({ timeout: 20_000 }); await expect(p.locator('header .tag')).toHaveText('Antigravity'); await tab('Changes'); await expect(p.getByText('a + b * 2').first()).toBeVisible(); await both(p); await shot('15-antigravity-done')
+    await p.getByRole('button', { name: 'Use light theme' }).click(); await shot('16-antigravity-light')
+  } finally { api.close() }
 })
 
 test('the service dies in the middle of a turn', async () => {

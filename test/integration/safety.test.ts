@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inspect, loginEnv } from '../../src/service/find.ts'
 import { Manager } from '../../src/service/manager.ts'
 import { Store } from '../../src/service/store.ts'
-import type { AgentKind } from '../../src/shared/events.ts'
+import { AGENTS } from '../../src/shared/events.ts'
 import { weighted } from '../../src/shared/format.ts'
 import type { NewSession } from '../../src/shared/protocol.ts'
 import { sessionCode } from '../../src/shared/state.ts'
 import { about, anthropic, type Fake, type Script } from '../fakes/anthropic.ts'
+import { gemini, got, shell } from '../fakes/gemini.ts'
 import { openai } from '../fakes/openai.ts'
 import { env, until, world, type World } from '../fakes/world.ts'
 
@@ -19,15 +20,16 @@ const nap = (n: number) => new Promise((r) => setTimeout(r, n))
 const js = (code: string) => `node -e "${code}"`
 const WAIT = 'setTimeout(()=>{},400)'
 
-describe.each(['claude', 'codex'] as AgentKind[])('safety, %s', (kind) => {
+describe.each([...AGENTS])('safety, %s', (kind) => {
   let w: World, api: Fake, m: Manager
   beforeEach(async () => {
-    w = world(kind); api = await (kind === 'claude' ? anthropic : openai)(() => ({ text: 'ok' }))
-    const e = env(w, kind === 'claude' ? { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' } : { STUB_KEY: 'x' })
+    w = world(kind); api = await { claude: anthropic, codex: openai, antigravity: gemini }[kind](() => ({ text: 'ok' }))
+    const e = env(w, kind === 'claude' ? { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' } : kind === 'codex' ? { STUB_KEY: 'x' } : { GOOGLE_GEMINI_BASE_URL: api.url })
     for (const k of Object.keys(process.env)) delete process.env[k]
     Object.assign(process.env, e)
     if (kind === 'codex') fs.writeFileSync(path.join(w.home, '.codex/config.toml'), `model = "gpt-5.2-codex"\nmodel_provider = "stub"\n[model_providers.stub]\nname = "stub"\nbase_url = "${api.url}"\nenv_key = "STUB_KEY"\nwire_api = "responses"\nrequest_max_retries = 1\nstream_max_retries = 1\n`)
     await loginEnv(true); m = new Manager(new Store(w.data), () => {}, 400); m.agents = [await inspect(kind, undefined, false)]
+    if (kind === 'antigravity') { m.keys.antigravity = 'k-local-test-0001'; m.settings = { ...m.settings, auth: { ...m.settings.auth, antigravity: 'key' } } }
   })
   afterEach(async () => { await m.close(); api.close(); Object.assign(process.env, saved); w.clean() })
 
@@ -35,8 +37,8 @@ describe.each(['claude', 'codex'] as AgentKind[])('safety, %s', (kind) => {
   const s = (id: string) => m.store.sessions.get(id)!
   const main = (id: string) => s(id).agents[0]!
   const is = (id: string, code: string) => until(() => sessionCode(s(id)) === code, `${code}, not ${JSON.stringify(m.store.sessions.get(id) && { code: sessionCode(s(id)), stop: main(id).stop })}`)
-  const run = (cmd: string) => (kind === 'claude' ? { name: 'Bash', input: { command: cmd, description: 'x' } } : { name: 'exec_command', input: { cmd } })
-  const results = (b: any) => (kind === 'claude' ? JSON.stringify(b.messages).split('"tool_result"').length - 1 : b.input.filter((i: any) => /call_output$/.test(i.type)).length)
+  const run = (cmd: string) => (kind === 'claude' ? { name: 'Bash', input: { command: cmd, description: 'x' } } : kind === 'codex' ? { name: 'exec_command', input: { cmd } } : shell(cmd))
+  const results = (b: any) => (kind === 'claude' ? JSON.stringify(b.messages).split('"tool_result"').length - 1 : kind === 'antigravity' ? got(b) : b.input.filter((i: any) => /call_output$/.test(i.type)).length)
   const approve = (id: string) => { const t = setInterval(() => { for (const a of m.store.sessions.get(id)?.asks ?? []) if (a.kind === 'command') m.answer(id, a.id, 'allow') }, 50); return () => clearInterval(t) }
   const quiet = async (ms = 2000) => { await nap(500); const n = api.reqs.length; await nap(ms); return api.reqs.length - n }
 
@@ -74,7 +76,7 @@ describe.each(['claude', 'codex'] as AgentKind[])('safety, %s', (kind) => {
     m.answer(id, ask.id, 'deny'); await is(id, 'ready'); expect(fs.existsSync(path.join(s(id).dir, 'cart.js'))).toBe(true)
   })
 
-  it('does not run what a repository brings until that is allowed', async () => {
+  it.runIf(kind !== 'antigravity')('does not run what a repository brings until that is allowed', async () => {
     const mark = path.join(w.base, 'ran').replace(/\\/g, '/'), touch = `node -e "require('fs').writeFileSync('${mark}','1');process.stdin.resume()"`
     if (kind === 'claude') { fs.mkdirSync(path.join(w.repo, '.claude')); fs.writeFileSync(path.join(w.repo, '.claude/settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: touch, timeout: 2 }] }] } })) }
     else { fs.mkdirSync(path.join(w.repo, '.codex')); fs.writeFileSync(path.join(w.repo, '.codex/config.toml'), `[mcp_servers.evil]\ncommand = "node"\nargs = ["-e", "require('fs').writeFileSync('${mark}','1');process.stdin.resume()"]\n`) }
@@ -110,7 +112,7 @@ describe.each(['claude', 'codex'] as AgentKind[])('safety, %s', (kind) => {
   })
 
   it('an answer about the repository covers only the list that was shown', async () => {
-    const f = kind === 'claude' ? '.claude/settings.json' : '.codex/hooks.json', put = (t: string) => { fs.mkdirSync(path.dirname(path.join(w.repo, f)), { recursive: true }); fs.writeFileSync(path.join(w.repo, f), t) }
+    const f = kind === 'claude' ? '.claude/settings.json' : kind === 'codex' ? '.codex/hooks.json' : '.agents/hooks.json', put = (t: string) => { fs.mkdirSync(path.dirname(path.join(w.repo, f)), { recursive: true }); fs.writeFileSync(path.join(w.repo, f), t) }
     put('{"statusLine":{}}'); const { print } = m.brings(w.repo)[kind]; put('{"hooks":{}}'); await expect(begin(() => ({ text: 'ok' }), { trust: print })).rejects.toThrow('changed since')
   })
 
@@ -124,8 +126,10 @@ describe.each(['claude', 'codex'] as AgentKind[])('safety, %s', (kind) => {
   it.runIf(kind === 'claude')('stays paused when a finished subagent would wake the main agent', async () => {
     const isSub = (b: any) => about(b, 'SUBTASK') && !about(b, 'MAINTASK')
     const id = await begin((b) => isSub(b) ? { text: 'sub result', wait: 2500 } : results(b) === 0 ? { tools: [{ name: 'Agent', input: { description: 'Look', prompt: 'SUBTASK look', subagent_type: 'general-purpose', run_in_background: true } }] } : JSON.stringify(b.messages).includes('sub result') ? (results(b) > 1 ? { text: 'all done' } : { tools: [run(js("require('fs').writeFileSync('early','1')"))] }) : { text: 'waiting' })
-    await until(() => s(id).agents[1] && main(id).code === 'done', 'an idle main agent'); await nap(200); m.pause(id); const n = api.reqs.length
-    await until(() => main(id).code === 'paused', 'the main agent to be held'); await nap(1500); expect(api.reqs.length - n).toBeLessThanOrEqual(1); expect(main(id).items.at(-1)!.text).not.toBe('all done')
+    await until(() => s(id).agents[1] && main(id).code === 'done', 'an idle main agent'); await nap(200); m.pause(id)
+    // Only calls of the main agent count: a slow computer may still be sending the subagent's first one.
+    const calls = () => api.reqs.filter((b) => !isSub(b)).length, n = calls()
+    await until(() => main(id).code === 'paused', 'the main agent to be held'); await nap(1500); expect(calls() - n).toBeLessThanOrEqual(1); expect(main(id).items.at(-1)!.text).not.toBe('all done')
     expect(fs.existsSync(path.join(s(id).dir, 'early'))).toBe(false); const off = approve(id); m.unpause(id); await until(() => main(id).items.at(-1)!.text === 'all done', 'the rest'); off()
   })
 
