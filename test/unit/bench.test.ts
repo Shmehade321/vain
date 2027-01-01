@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 import { check, make, SKILLS, solve } from '../../bench/fixture.ts'
-import { summary, type Row } from '../../bench/summary.ts'
+import { compare, summary, type Row } from '../../bench/summary.ts'
 import { LONG, TASKS } from '../../bench/tasks.ts'
 import { claudeCatalog } from '../../src/service/catalog.ts'
 import { pick } from '../../src/shared/picker.ts'
@@ -34,6 +34,10 @@ describe('results', () => {
   test('counts passes and tokens', () => {
     const s = summary([...rows('none', (i) => i > 9, 1000), ...rows('trim', (i) => i > 8, 700)])
     expect(s.trim).toMatchObject({ passed: 81, before: 80, of: 90, fewer: 30, ok: true })
+  })
+  test('compares any number of runs with the same tasks without savings', () => {
+    const row = (savings: string, task: string, tokens: number, more: Partial<Row> = {}): Row => ({ agent: 'codex', task, run: 1, savings, pass: true, tokens, ...more })
+    expect(compare([row('none', 'a', 1000), row('none', 'b', 3000), row('step', 'a', 400, { level: 'small' }), row('step', 'b', 1600, { level: 'up', pass: false }), row('step', 'c', 9000)])).toEqual(['step: 1 of 2 passed, 2 without. 2k instead of 4k, 50.0% less. 1 moved up.'])
   })
   test('runs of another version of a saving, or more than three, do not count', () => { const r = rows('trim', () => true, 700); expect(summary([...rows('none', () => true, 1000), ...r.map((x) => ({ ...x, run: x.run + 3 }))]).trim).toBeUndefined() })
   test('longer tasks do not count among the thirty', () => expect(summary([...rows('none', () => true, 1000), ...rows('trim', () => true, 700), { ...rows('trim', () => false, 9)[0]!, task: LONG[0]!.id }]).trim).toMatchObject({ passed: 90, of: 90, fewer: 30 }))

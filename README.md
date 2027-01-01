@@ -8,12 +8,13 @@ Run several coding agents at once, see what each one is doing, and find out why 
 
 Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [Google Antigravity](https://antigravity.google) you already have. It runs on your own computer, with your own Claude API key, and your own plan or API key for Codex and Antigravity. It is not made or endorsed by Anthropic, OpenAI or Google.
 
-> **This is a beta.** Two ways to save tokens are experimental and off at first, because they saved very little in our first tests. See [Benchmark](#benchmark).
+> **This is a beta.** Three ways to save tokens are experimental and off at first. Two saved very little in our first tests, and the third is not measured yet. See [Benchmark](#benchmark).
 
 ## What it does
 
 - **Shows every agent on one timeline.** Taller blocks used more tokens, dashed outlines were trimmed, red failed.
 - **Shows what is running.** Subagents, dev servers, test runs and tool servers, with their load, their log and a Stop button.
+- **Starts small (experimental, off at first).** A session begins on a cheaper setting. When the agent says it is finished, vain runs your test command. Only if that fails does your own model go on, in the same conversation. What your tests do not cover, this does not notice.
 - **Loads only what a task needs (experimental, off at first).** As you type, vain picks the skills and tool servers your words mention and tells you why. You can switch any of them. Antigravity always loads everything it has.
 - **Trims long command output (experimental, off at first).** The start, the end and every error stay. The agent can open the complete output, and so can you.
 - **Holds an agent that goes in circles.** After the same failure three times, vain pauses it before it spends more. Continue, redirect it, or undo its edits. Other agents keep working.
@@ -66,13 +67,13 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Benchmark
 
-`bench/` holds 30 small coding tasks with hidden tests. Choosing tools and trimming output may be on by default in a public release only when at least as many tasks pass with them as without them. `pnpm release:check` enforces that. Holding a stuck agent and suggesting a new conversation only ask you, so they are on without a result.
+`bench/` holds 30 small coding tasks with hidden tests. Starting small, choosing tools and trimming output may be on by default in a public release only when at least as many tasks pass with them as without them. `pnpm release:check` enforces that. Holding a stuck agent and suggesting a new conversation only ask you, so they are on without a result.
 
-So far there are 16 longer sessions, one per task and setting. All passed. With all savings on, Claude Code used 0.6% fewer cost-weighted tokens and Codex 4.5% fewer, which is within what chance can do.
+So far there are 16 longer sessions, one per task and setting. All passed. With tool choice, trimming and holding on, Claude Code used 0.6% fewer cost-weighted tokens and Codex 4.5% fewer, which is within what chance can do.
 
 ```sh
-pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop        # shows the plan
-pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop --yes  # uses your key or plan
+pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop,step        # shows the plan
+pnpm bench --agent claude --model NAME --savings none,all,pick,trim,loop,step --yes  # uses your key or plan
 ```
 
 Thirty tasks show a large drop in quality, not a small one. `--tasks long` runs four longer sessions instead, each a list of six of these tasks. They show what the savings do in longer work and do not count for a release.

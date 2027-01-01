@@ -1,4 +1,6 @@
-import { plain, weighted } from '../shared/format.ts'
+import type { Counts } from '../shared/events.ts'
+import { plain } from '../shared/format.ts'
+import { weighted } from '../shared/models.ts'
 
 const BAD = /error|fail|fatal|panic|exception|timed? ?out|not found|cannot|denied|undefined|✗|×/i
 const NOISE: [RegExp, string][] = [
@@ -40,6 +42,6 @@ export class Detector {
   passed(agent: string, command: string) { const t = this.at(agent), c = sameCommand(command); if (t.failed.delete(c)) { t.spent = 0 } if (t.sig.startsWith(c + '\n')) { t.sig = ''; t.run = [] } }
   /** A file now has this content, or was read for the first time. */
   saw(agent: string, key: string, edit?: string) { const t = this.at(agent); if (!t.seen.has(key)) { t.seen.add(key); t.spent = 0 } if (edit) t.edit = edit }
-  used(agent: string, u: { input: number; cacheWrite: number; cacheRead: number; output: number }): boolean { const t = this.at(agent); t.spent += weighted(u); return t.spent >= this.budget }
+  used(agent: string, u: Counts, model?: string): boolean { const t = this.at(agent); t.spent += weighted(u, model); return t.spent >= this.budget }
   reset(agent: string) { const t = this.at(agent); t.sig = ''; t.run = []; t.spent = 0 }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { Cat } from '../shared/events.ts'
-import { bytes, clock, plural, tokens, weighted } from '../shared/format.ts'
+import { bytes, clock, plural, tokens } from '../shared/format.ts'
+import { rungName, spent, usedBy } from '../shared/models.ts'
 import type { FileDiff, Proc } from '../shared/protocol.ts'
 import { running, sessionCode, type SessionState } from '../shared/state.ts'
 import { agentGlyph, Button, COL, Glyph, INK, Switch } from './bits.tsx'
@@ -18,7 +19,7 @@ export function Activity({ s, now, openAgent }: { s: SessionState; now: number; 
     ['Context', main.usage.context ? tokens(main.usage.context) : '0', `${tokens(main.usage.context)} tokens in the main conversation`],
     ['Changes', s.snapshot.files ? `+${s.snapshot.plus} -${s.snapshot.minus}` : '0', `${plural(s.snapshot.files, 'file')} changed`],
   ]
-  const used = s.agents.reduce((n, a) => n + weighted(a.usage), 0)
+  const used = spent(usedBy(s))
   return <aside class="side right" aria-label="Session activity">
     <div class="tiles" role="group" aria-label="Activity">{tiles.map(([t, v, l]) => <button type="button" key={t} aria-pressed={app.tab === t} aria-label={`${t}: ${l}`} onClick={() => set({ tab: t })}><b class={v.length > 8 ? 'long' : ''}>{v}</b><span>{t}</span></button>)}</div>
     <div class="panel scroll">
@@ -66,6 +67,8 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
     <p class="hint">{main.usage.context ? `${tokens(main.usage.context)} tokens in the main conversation${pct !== undefined ? `, ${pct}% of the model's ${tokens(main.usage.window!)}` : ''}` : 'The agent has not reported its use yet.'}</p>
     {main.usage.context > 0 && <section aria-label="What fills the context">{rows.map(([n, v, c]) => <div class="bar" key={n}><div><span>{n}</span><span class="num">about {tokens(v)}</span></div><div aria-hidden="true"><div style={{ width: `${(v / top) * 100}%`, background: c }} /></div></div>)}</section>}
     <p class="hint">{[saved ? `Trimming kept about ${tokens(saved)} tokens out.` : '', used ? `All agents together used about ${tokens(used)} cost-weighted tokens${main.usage.cost && app.settings.auth[s.agent] === 'key' ? `, about $${main.usage.cost.toFixed(2)}` : ''}.` : ''].filter(Boolean).join(' ')}</p>
+    {s.level && <section><h2>Started small</h2><p class="hint">{s.level.up ? `Moved up from ${rungName(s.level.small)} to ${rungName(s.level.full, 'your own setting')}.` : `Works on ${rungName(s.level.small)}. Moves up to ${rungName(s.level.full, 'your own setting')} if ${s.check} fails.`}</p>
+      {!s.level.up && <div class="acts"><Button kind="line" onClick={() => void attempt(() => call('session.up', { id: s.id }))}>Move up now</Button></div>}</section>}
     {main.items.length > 1 && <><h2>New conversation</h2>
       {draft === undefined ? <div class="acts"><Button kind="line" disabled={!idle || busy} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.handover', { id: s.id })); setBusy(false); if (r) setDraft(r.text) }}>Prepare a handover</Button><span class="hint">{idle ? 'Keeps the files, drops the long history.' : 'Available when the agents are not working.'}</span></div>
         : <><textarea class="handover" rows={12} aria-label="Handover for the new conversation" value={draft} onInput={(e) => setDraft(e.currentTarget.value)} /><div class="acts"><Button kind="go" disabled={!draft.trim() || busy} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.fresh', { id: s.id, text: draft })); setBusy(false); if (r !== undefined) setDraft(undefined) }}>Start new conversation</Button><Button kind="line" onClick={() => setDraft(undefined)}>Cancel</Button></div></>}</>}

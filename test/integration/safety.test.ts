@@ -6,7 +6,7 @@ import { inspect, loginEnv } from '../../src/service/find.ts'
 import { Manager } from '../../src/service/manager.ts'
 import { Store } from '../../src/service/store.ts'
 import { AGENTS } from '../../src/shared/events.ts'
-import { weighted } from '../../src/shared/format.ts'
+import { spent, usedBy } from '../../src/shared/models.ts'
 import type { NewSession } from '../../src/shared/protocol.ts'
 import { sessionCode } from '../../src/shared/state.ts'
 import { about, anthropic, type Fake, type Script } from '../fakes/anthropic.ts'
@@ -87,7 +87,7 @@ describe.each([...AGENTS])('safety, %s', (kind) => {
   })
 
   it('counts tokens on after the program was started again', async () => {
-    const id = await begin(() => ({ text: 'word '.repeat(300) })); await is(id, 'ready'); const used = () => Math.round(weighted(main(id).usage)), a = used()
+    const id = await begin(() => ({ text: 'word '.repeat(300) })); await is(id, 'ready'); const used = () => Math.round(spent(usedBy(s(id)))), a = used()
     await m.stopAgent(id, 'main').catch(() => {}); await m.send(id, 'main', 'again'); await until(() => api.reqs.length > 1, 'a call'); await is(id, 'ready')
     expect(a).toBeGreaterThan(0); expect(used()).toBeGreaterThan(a); expect(used()).toBeLessThan(a * 3)
   })

@@ -10,6 +10,7 @@ import { AGENT, app, attempt, bridge, call, saveSettings, toast } from './store.
 declare const __BENCH__: Record<string, { passed: number; before: number; of: number; fewer: number }>
 const measured = (k: string) => { const r = __BENCH__[k]; return k === 'handover' ? 'Only a suggestion' : k === 'loop' && !r ? 'Asks you first' : r ? `${r.fewer}% fewer tokens, ${r.passed} of ${r.of} tasks passed (${r.before} without)` : 'Experimental' }
 const SAVING: [keyof Savings, string, string][] = [
+  ['step', 'Start small, move up when tests fail', 'Starts on a cheaper setting. Vain runs the test command of the folder, and if it fails, your own model goes on. Folders without a test command are not affected.'],
   ['pick', 'Choose tools for each task', 'Leaves out skills and tool servers the task does not mention.'],
   ['trim', 'Trim long command output', 'Keeps the start, the end and every error. The complete output stays available.'],
   ['loop', 'Hold agents that go in circles', 'Stops an agent before it repeats the same failure, and asks you.'],
@@ -22,7 +23,8 @@ export function Settings() {
     {app.agents.map((a) => <Agent key={a.kind} a={a} s={s} put={put} />)}
     <div class="acts"><Button kind="line" onClick={() => void attempt(async () => { await call('agents.refresh', {}); toast('Looked again.') })}>Look for the programs again</Button></div>
     <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'In our first 16 longer test sessions these saved very little, so vain promises no number and leaves the experimental ones off.'} Changes apply when an agent starts next.</p>
-      {SAVING.map(([k, n, note]) => <Switch key={k} on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />)}</section>
+      {SAVING.map(([k, n, note]) => <Switch key={k} on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />)}
+      {s.savings.step && (['claude', 'codex'] as const).map((k) => <label class="field" key={k}><span>Start {AGENT[k]} on</span><input type="text" value={s.starts[k] ?? ''} placeholder={k === 'claude' ? 'Your model at low effort' : 'gpt-6.2-sol, when your model is GPT Astra'} onChange={(e) => put({ starts: { ...s.starts, [k]: e.currentTarget.value } })} /><span class="hint">A model, an effort, or both, such as {k === 'claude' ? 'sonnet low' : 'gpt-6.2-sol high'}.</span></label>)}</section>
     <section><h3>Limits</h3>
       <Num label="Hold after this many identical failures" value={s.loopCount} min={2} max={20} set={(loopCount) => put({ loopCount })} />
       <Num label="Hold after this many cost-weighted tokens without progress" value={s.budget} min={20_000} max={10_000_000} step={10_000} set={(budget) => put({ budget })} />

@@ -35,6 +35,10 @@ it('takes the suggested way out of a loop', async () => {
   api.script = (b) => (JSON.stringify(b.messages).includes('try a different approach') ? (results(b) > 3 ? { text: 'done' } : { tools: [write] }) : { tools: [sh('echo "Error: broken"; exit 1')] })
   expect(await go('loop')).toMatchObject({ pass: true, holds: 1 })
 }, 60_000)
+it('starts small, and goes on with the full setting when npm test fails', async () => {
+  api.script = (b) => (JSON.stringify(b.messages).includes('it failed') ? (results(b) > 1 ? { text: 'done' } : { tools: [sh(`rm test/bad.test.js; ${write.input.command}`)] }) : results(b) ? { text: 'done' } : { tools: [sh("echo 'throw 1' > test/bad.test.js")] })
+  const r = await go('step'); expect(r).toMatchObject({ pass: true, level: 'up', holds: 0 }); expect(main().map((q: any) => q.output_config.effort)).toEqual(['low', 'low', 'medium', 'medium'])
+}, 60_000)
 it('does not count a run that never had a chance', async () => {
   api.script = () => ({ status: 401 } as never)
   const r = await go('none'); expect(r.fault).toBeTruthy()

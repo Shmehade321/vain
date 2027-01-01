@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Question } from '../../shared/events.ts'
+import { add, smaller, type Level } from '../../shared/models.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { beforeDiff, git, hashFile } from '../git.ts'
 import { inside, own } from '../paths.ts'
@@ -32,7 +33,10 @@ export function inCopy(file: string, root: string, dir: string): string {
 }
 
 export function startCodex(o: RunOptions, host: Host): Run {
-  let main = '', stopping = false, ended = false
+  let main = '', stopping = false, ended = false, level = o.step?.level, model = o.model ?? ''
+  const by = new Map(Object.entries(o.used).map(([a, u]) => [a, { ...u.by }]))
+  /** What the main agent runs on from its next turn. Codex keeps the last choice, so both sides are always named. */
+  const now = (l: Level) => (l.up ? l.full : { ...l.full, ...l.small })
   const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
   const refused = new Set<string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
@@ -56,9 +60,15 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
   const ready = (async () => {
     await rpc.hello()
-    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(o.model ? { model: o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}) }
+    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}) }
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
-    main = r.thread.id
+    main = r.thread.id; model = r.model ?? model
+    if (o.step && !level) {
+      const small = o.step.start ?? smaller('codex', model)
+      // Not every plan has every model.
+      const offered = small?.model ? await rpc.call('model/list', { limit: 200 }).then((x) => x.data.some((m: any) => m.model === small.model || m.id === small.model), () => false) : true
+      if (small && offered) { level = { small, full: { model, ...(r.reasoningEffort ? { effort: r.reasoningEffort } : {}) }, up: false }; host.level(level) }
+    }
     host.native(main)
   })()
   ready.catch((e: Error) => setTimeout(() => finish({ stderr: rpc.stderr, reported: { message: e.message } }), 300))
@@ -69,7 +79,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
     host.state(agent, 'work', 'Thinking')
     const id = threadOf(agent), t = turns.get(id)
     if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); steered.set(agent, [...(steered.get(agent) ?? []), words]); return } catch { /* the turn just ended, so start a new one */ } }
-    const r = await rpc.call('turn/start', { threadId: id, input: text(words) })
+    const r = await rpc.call('turn/start', { threadId: id, input: text(words), ...(agent === 'main' && level ? now(level) : {}) })
+    if (agent === 'main' && level) model = now(level).model ?? model
     turns.set(id, r.turn.id)
     if (agent === 'main') host.received(words)
   }
@@ -107,11 +118,14 @@ export function startCodex(o: RunOptions, host: Host): Run {
       host.item(agent, { id: i.id, kind: 'tool', ...d })
     } else if (m === 'item/completed') void completed(agent, p)
     else if (m === 'thread/tokenUsage/updated') {
-      const last = p.tokenUsage.last, t = p.tokenUsage.total, was = totals.get(agent)
+      const last = p.tokenUsage.last, t = p.tokenUsage.total
       const cut = (u: any) => ({ input: Math.max(0, u.inputTokens - u.cachedInputTokens - (u.cacheWriteInputTokens ?? 0)), cacheWrite: u.cacheWriteInputTokens ?? 0, cacheRead: u.cachedInputTokens, output: u.outputTokens })
-      const now = cut(t), old = was ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
-      totals.set(agent, now)
-      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...now }, was || !o.resume ? { input: now.input - old.input, cacheWrite: now.cacheWrite - old.cacheWrite, cacheRead: now.cacheRead - old.cacheRead, output: now.output - old.output } : cut(last))
+      // A resumed conversation goes on from its old total, and Codex may report that total again before anything new.
+      const all = cut(t), u = o.resume ? o.used[agent] : undefined, was = totals.get(agent) ?? (u && all.output >= u.output ? u : undefined), old = was ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
+      totals.set(agent, all)
+      const delta = was || !o.resume ? { input: all.input - old.input, cacheWrite: all.cacheWrite - old.cacheWrite, cacheRead: all.cacheRead - old.cacheRead, output: all.output - old.output } : cut(last)
+      const mine = { ...by.get(agent) }; mine[model] = add(mine[model], delta); by.set(agent, mine)
+      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...all, by: mine }, delta, model)
     } else if (m === 'error' && p.willRetry) host.now(agent, `Waiting to try again. ${oneLine(p.error.message, 120)}`)
     else if (m === 'turn/completed') {
       turns.delete(p.threadId)

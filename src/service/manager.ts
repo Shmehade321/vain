@@ -5,6 +5,7 @@ import { STEP_LIMITS } from './limits.ts'
 import { AGENT_NAME, AGENTS, type AgentKind, type Ask, type Body, type KitItem, type Stop, type VainEvent } from '../shared/events.ts'
 import { clip, estimate, oneLine, plain, plural, tokens } from '../shared/format.ts'
 import { type AgentInfo, type FileDiff, type Limits, type NewSession, type Proc, type Push, UserError } from '../shared/protocol.ts'
+import { rung, rungName, type Level } from '../shared/models.ts'
 import { clean, DEFAULTS, type Settings } from '../shared/settings.ts'
 import { alive, sessionCode, type SessionState } from '../shared/state.ts'
 import { startAntigravity } from './agents/antigravity.ts'
@@ -22,6 +23,7 @@ import { inside } from './paths.ts'
 import { brought, covers } from './trust.ts'
 import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
+import { failed, inconclusive, looped } from './step.ts'
 import { loadSdk } from './sdk.ts'
 import type { Store } from './store.ts'
 
@@ -65,6 +67,10 @@ interface Live {
   /** The setup command, while it runs. */
   setup?: number
   skipSetup?: boolean
+  /** The check that runs now. */
+  check?: { pid?: number }
+  /** The state of the files the last check looked at. */
+  checked?: string
 }
 
 export class Manager {
@@ -191,9 +197,9 @@ export class Manager {
     const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '') || 'task'
     const branch = `vain/${slug}-${id.slice(0, 4)}`, dir = path.join(this.store.dir, 'worktrees', id, path.basename(repo.root).replace(/[^\w.-]/g, '-') || 'repo')
     await addWorktree(repo.root, dir, branch, repo.head)
-    this.emit(id, { type: 'created', schema: 1, id, title, repo: repo.root, repoName: path.basename(repo.root), dir, branch, base: repo.head, baseBranch: repo.branch, agent: n.agent, model: n.model || undefined, approvals: n.approvals, setup: n.setup, kit: n.kit, prompt })
+    this.emit(id, { type: 'created', schema: 1, id, title, repo: repo.root, repoName: path.basename(repo.root), dir, branch, base: repo.head, baseBranch: repo.branch, agent: n.agent, model: n.model || undefined, approvals: n.approvals, setup: n.setup, check: n.check?.trim() || undefined, kit: n.kit, prompt })
     const was = this.settings.repos[repo.root] ?? {}
-    this.settings = { ...this.settings, recents: [repo.root, ...this.settings.recents.filter((r) => r !== repo.root)].slice(0, 12), repos: { ...this.settings.repos, [repo.root]: { ...was, setup: n.setup, agent: n.agent, approvals: n.approvals, model: { ...was.model, [n.agent]: n.model }, kit: { ...was.kit, ...n.remember }, trust: { ...was.trust, [n.agent]: n.trust } } } }
+    this.settings = { ...this.settings, recents: [repo.root, ...this.settings.recents.filter((r) => r !== repo.root)].slice(0, 12), repos: { ...this.settings.repos, [repo.root]: { ...was, setup: n.setup, ...(n.check === undefined ? {} : { check: n.check.trim() }), agent: n.agent, approvals: n.approvals, model: { ...was.model, [n.agent]: n.model }, kit: { ...was.kit, ...n.remember }, trust: { ...was.trust, [n.agent]: n.trust } } } }
     this.saveSettings()
     this.say(this.at(id), 'main', prompt)
     void this.guard(id, () => this.begin(id))
@@ -251,6 +257,7 @@ export class Manager {
   /** `mine` turns false when the person stops, archives or restarts meanwhile. Check it after every wait. */
   private async launch(id: string, l: Live, turn: number, mine: () => boolean): Promise<void> {
     const old = l.run
+    void this.uncheck(l)
     l.run = undefined; l.kitDirty = false
     await old?.stop()
     while (mine() && l.paused) await new Promise<void>((r) => l.resumed.push(r))
@@ -275,7 +282,7 @@ export class Manager {
     if (l.paused) return this.launch(id, l, turn, mine)
     const token = randomBytes(6).toString('hex')
     l.runs.push(token)
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(id), program: info.path, env: { ...env, VAIN_RUN: token }, key, model: s.model, step: this.step(s), approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     const gone = s.agent === 'claude' && found ? s.kit.filter((k) => k.kind === 'mcp' && k.on && !servers[k.id]) : []
     if (gone.length) {
       this.emit(id, { type: 'kit', kit: s.kit.map((k) => (gone.includes(k) ? { ...k, on: false, why: 'Not loaded: it was changed or removed since you turned it on' } : k)) })
@@ -303,8 +310,12 @@ export class Manager {
         emit({ type: 'agent', id: aid, name: clip(oneLine(name, 80), 60), parent: parent ?? 'main' })
         if (mine() && l.paused) { l.run?.hold(aid); emit({ type: 'agentState', agent: aid, code: 'paused', now: 'Paused by you' }) }
       },
-      state: (agent, c, now) => { if (!mine()) return; const was = code(agent); if (was === c || (c === 'work' && (was === 'held' || was === 'paused'))) return
+      state: (agent, c, now) => { if (!mine()) return
+        // A new message, or a subagent that woke it: the check would judge half the work.
+        if (agent === 'main' && c === 'work') void this.uncheck(l)
+        const was = code(agent); if (was === c || (c === 'work' && (was === 'held' || was === 'paused'))) return
         l.idleAt = Date.now()
+        if (agent === 'main' && c === 'done' && this.mayCheck(id)) { void this.guard(id, () => this.check(id, l, turn, now)); return }
         // Woken by a subagent while everything is paused.
         if (c === 'work' && l.paused) { l.run?.hold(agent); emit({ type: 'agentState', agent, code: 'paused', now: 'Paused by you' }); return }
         emit({ type: 'agentState', agent, code: c, now })
@@ -313,16 +324,17 @@ export class Manager {
       now: (agent, now) => { if (mine() && this.state(id).agents.find((a) => a.id === agent)?.now !== now) emit({ type: 'now', agent, now }) },
       item: (agent, item) => { if (item.verb === 'Ran') { l.lastCommand = item.text; if (mine()) l.ran = true } emit({ type: 'item', agent, item }) },
       itemDone: (agent, item, patch) => emit({ type: 'itemDone', agent, id: item, patch }),
-      usage: (agent, usage, delta) => {
+      usage: (agent, usage, delta, model) => {
         if (!mine()) return
         emit({ type: 'usage', agent, usage })
-        if (l.detector.used(agent, delta) && code(agent) === 'work') this.holdFor(id, agent, {
+        if (l.detector.used(agent, delta, model) && code(agent) === 'work') this.holdFor(id, agent, {
           cause: 'budget', head: `Used ${tokens(this.settings.budget)} tokens without visible progress`,
           text: 'Since the last progress, no new file was read, no file changed to something new, and no failing command started to pass. The count weighs cached tokens as cheaper and output as dearer.',
           proof: [{ a: 'Last step', b: this.agent(id, agent).now }], actions: this.actions(id, agent),
           draft: 'Stop and say in two sentences what you have learned and what is still blocking you. Then choose the most direct next step.',
         })
       },
+      level: (level) => emit({ type: 'level', level }),
       native: (n) => { if (mine() && this.state(id).native !== n) emit({ type: 'native', id: n }) },
       received: (text) => { if (!mine()) return; const sent = l.unsent.filter((u) => u.agent === 'main' && u.given && (text === undefined || text.includes(u.text))); l.unsent = l.unsent.filter((u) => !sent.includes(u)); for (const u of sent) emit({ type: 'itemDone', agent: u.agent, id: u.id, patch: { unsent: false } }) },
       before: async (step) => (mine() ? this.before(id, step) : { deny: 'Vain stopped this agent.' }),
@@ -373,13 +385,15 @@ export class Manager {
   }
 
   private async after(id: string, step: Step, o: Outcome) {
-    const l = this.at(id), text = plain(o.output), sent = plain(o.sent)
+    const l = this.at(id), s = this.state(id), text = plain(o.output), sent = plain(o.sent)
     const trimmed = sent.length < text.length, long = text.length > STEP_LIMITS.detail
     if (trimmed || long) this.store.saveOutput(id, step.id, text)
     this.emit(id, { type: 'itemDone', agent: step.agent, id: step.id, patch: { ok: o.ok, res: summary(step, o.ok, text), detail: tail(sent), sent: estimate(sent), raw: trimmed ? estimate(text) : undefined, full: trimmed || long || undefined } })
     if (o.ok) { l.detector.passed(step.agent, step.key); if (step.reads) l.detector.saw(step.agent, `read ${step.reads}`) }
     else {
       const f = l.detector.failed(step.agent, step.key, text)
+      // A cheaper setting that goes in circles gets help from the stronger one before the person is asked. Waiting here keeps Claude Code from sending one more request.
+      if (f && step.agent === 'main' && s.level && !s.level.up && this.agent(id, 'main').code === 'work') { await this.guard(id, () => this.up(id, looped(step.key, f.length, f.at(-1)!.error), `The same step failed ${f.length} times`)); return }
       if (f && this.agent(id, step.agent).code === 'work') this.holdFor(id, step.agent, this.loop(id, step, f))
     }
     if (step.command !== undefined || !step.reads) this.snapshot(id, step.agent, `${step.tool} ${oneLine(step.key, 100)}`)
@@ -392,6 +406,62 @@ export class Manager {
       actions: this.actions(id, step.agent),
       draft: `You ran the same ${what} ${f.length} times and got the same error. Do not run it again yet. Say in one sentence what the error means, then try a different approach.`,
     }
+  }
+
+  // ---- starting small and moving up
+
+  /** A session starts small only when something can tell whether the result is good enough. */
+  private step(s: SessionState): RunOptions['step'] {
+    if (s.level) return { level: s.level }
+    return this.settings.savings.step && s.check && !s.native && s.agent !== 'antigravity' ? { start: rung(this.settings.starts[s.agent]) } : undefined
+  }
+  private mayCheck(id: string) { const s = this.state(id); return !!s.level && !!s.check && s.agents[0]!.code === 'work' && !s.agents.some((a) => a.parent && ['work', 'held', 'paused'].includes(a.code)) }
+  private async uncheck(l: Live): Promise<boolean> {
+    const c = l.check
+    l.check = undefined
+    return c?.pid === undefined || endTree(c.pid)
+  }
+  /** Runs the person's check once the agent says it is finished. It costs no tokens unless it fails. */
+  private async check(id: string, l: Live, turn: number, now?: string) {
+    const me: Live['check'] = {}, mine = () => l.turn === turn && this.live.get(id) === l && l.check === me
+    await this.uncheck(l)
+    l.check = me
+    const finish = () => { l.check = undefined; this.emit(id, { type: 'agentState', agent: 'main', code: 'done', now: now ?? 'Finished' }); this.calm(id, 'main') }
+    await this.settle(id)
+    if (!mine()) return
+    const s = this.state(id), command = s.check!, item = `check-${Date.now()}`, files = s.snapshot.commit
+    if (files === (l.checked ?? s.base)) return finish()
+    this.emit(id, { type: 'item', agent: 'main', item: { id: item, kind: 'tool', verb: 'Checked with', text: command, cat: 'out' } })
+    const env = await loginEnv()
+    if (!mine()) return
+    const r = await runSetup(s.dir, command, env, (pid) => { me.pid = pid; if (!mine()) void endTree(pid) }), out = plain(`${r.out}\n${r.err}`).trim(), ok = r.code === 0
+    me.pid = undefined
+    if (!this.live.has(id)) return
+    this.store.saveOutput(id, item, out)
+    // Only the person sees this, so it costs the agent nothing.
+    this.emit(id, { type: 'itemDone', agent: 'main', id: item, patch: mine() ? { ok, res: ok ? 'Passed' : r.signal ? 'Stopped after 15 minutes' : `Exit code ${r.code}`, detail: tail(out), full: true, sent: 0 } : { ok: false, res: 'Cut off', sent: 0 } })
+    while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
+    if (!mine()) return
+    l.checked = files
+    if (ok) return finish()
+    if (inconclusive(r)) { this.note(id, `The check "${command}" could not finish, so nothing tested this work.`); return finish() }
+    if (s.level!.up) { this.note(id, `The check "${command}" still fails with the stronger setting. If it failed before this session too, change or clear the check command for this folder, because each failure costs a second pass.`); return finish() }
+    await this.up(id, failed(command, out), 'The check failed')
+  }
+  /** Goes on with the person's own model and effort. The same conversation continues. */
+  async up(id: string, words?: string, why = 'You asked for it') {
+    const l = this.at(id), s = this.state(id)
+    if (!s.level || s.level.up) return
+    const busy = ['work', 'held', 'paused'].includes(s.agents[0]!.code) || s.agents.some((a) => a.parent && ['work', 'held', 'paused'].includes(a.code))
+    this.emit(id, { type: 'level', level: { ...s.level, up: true } satisfies Level })
+    this.note(id, `${why}, so this session moved up from ${rungName(s.level.small)} to ${rungName(s.level.full, 'your own setting')}.`)
+    if (words) this.say(l, 'main', words, 'note')
+    // Takes effect with the next message.
+    if (!busy && !words) { l.kitDirty = true; return }
+    if (l.starting) return
+    this.dropWaiting(id, 'Moving to the stronger setting')
+    this.closeAgents(s, 'Stopped to move to the stronger setting')
+    await this.start(id)
   }
 
   /** Saves the files after a step. Steps that finish while one is being saved share the next. */
@@ -410,6 +480,7 @@ export class Manager {
     const l = this.at(id), run = l.run, marks = l.marks, runs = l.runs.splice(0)
     const turn = ++l.turn
     l.run = undefined; l.pid = undefined
+    void this.uncheck(l)
     this.dropWaiting(id, 'The agent stopped')
     this.closeAgents(this.state(id), 'Stopped with the main agent')
     await run?.stop()
@@ -444,10 +515,10 @@ export class Manager {
 
   // ---- what a person can do
 
-  private say(l: Live, agent: string, text: string) {
+  private say(l: Live, agent: string, text: string, kind: 'user' | 'note' = 'user') {
     const item = `u-${randomBytes(5).toString('hex')}`
     l.unsent.push({ agent, id: item, text })
-    this.emit(l.id, { type: 'item', agent, item: { id: item, kind: 'user', text, cat: 'chat', sent: estimate(text), end: Date.now(), unsent: true } })
+    this.emit(l.id, { type: 'item', agent, item: { id: item, kind, text, cat: 'chat', sent: estimate(text), end: Date.now(), unsent: true } })
     return item
   }
 
@@ -522,7 +593,7 @@ export class Manager {
     this.dropWaiting(id, 'You stopped the agent')
     this.closeAgents(this.state(id), 'Stopped by you')
     this.emit(id, { type: 'agentState', agent: 'main', code: 'stopped', now: 'Stopped by you' })
-    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await this.sweep(marks, runs)].every((x) => x !== false)
+    const clean = [await run?.stop(), setup === undefined || (await endTree(setup)), await this.uncheck(l), await this.sweep(marks, runs)].every((x) => x !== false)
     if (!clean) this.emit(id, { type: 'item', agent: 'main', item: { id: `left-${Date.now()}`, kind: 'note', cat: 'chat', end: Date.now(), text: 'Vain stopped the agent, but could not list the programs on this computer. Something the agent started may still be running.' } })
     await this.settle(id)
   }
@@ -690,7 +761,7 @@ export class Manager {
       if (!running.length && ![...this.live.values()].some((l) => l.procs.some((p) => p.state === 'running'))) { this.saveMarks([]); return }
       const list = await all(), of = await strays(list), before = JSON.stringify(this.procs())
       for (const l of this.live.values()) this.watch(l, list, of)
-      this.saveMarks([...this.live.values()].flatMap((l) => (l.run || l.setup ? l.marks : [])))
+      this.saveMarks([...this.live.values()].flatMap((l) => (l.run || l.setup || l.check ? l.marks : [])))
       if (JSON.stringify(this.procs()) !== before) this.push({ push: 'procs', procs: this.procs() })
       for (const l of running) if (l.run) this.rest(l)
     } catch (e) { console.error('watching processes failed', e) } finally { this.polling = false }
@@ -703,14 +774,14 @@ export class Manager {
   private saveMarks(marks: Mark[]) { const t = JSON.stringify(marks.map(({ pid, start }) => ({ pid, start }))); if (t !== this.marked) { this.marked = t; this.store.writeJson('running.json', { marks: JSON.parse(t) }) } }
 
   private watch(l: Live, list: P[], of: Map<number, string>) {
-    const now = Date.now(), root = l.run ? l.pid : l.setup, t = root ? tree(list, root) : []
+    const now = Date.now(), roots = [l.run ? l.pid : l.setup, l.check?.pid].filter((x) => x !== undefined), t = roots.flatMap((r) => tree(list, r))
     // A program that cut itself loose from the agent is still the agent's. Keep showing it, and end it with the rest.
     const free = list.filter((p) => l.runs.includes(of.get(p.pid) ?? '')).flatMap((p) => tree(list, p.pid))
     const loose = list.filter((p) => !t.includes(p) && (free.includes(p) || l.marks.some((k) => k.pid === p.pid && k.start === p.start)))
     if (t.length) l.marks = [...t, ...loose].map(({ pid, start }) => ({ pid, start }))
     const pids = new Map<string, number>(), procs: Proc[] = [], taken = new Set<string>()
     const servers = this.store.sessions.get(l.id)?.kit.filter((k) => k.kind === 'mcp' && k.on) ?? []
-    for (const c of [...t.filter((p) => p.ppid === root), ...(t.length ? loose.filter((p) => !loose.some((q) => q.pid === p.ppid)) : [])]) {
+    for (const c of [...t.filter((p) => roots.includes(p.ppid)), ...(t.length ? loose.filter((p) => !loose.some((q) => q.pid === p.ppid)) : [])]) {
       // Windows runs one of these for every console program.
       if (/\bconhost\.exe\b/i.test(c.args)) continue
       if (!l.born.has(c.pid)) { l.born.set(c.pid, now); if (l.run && !l.ran) l.helpers.add(c.pid) }
@@ -742,7 +813,7 @@ export class Manager {
     void run?.stop()
   }
 
-  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; this.goOn(l); if (l.setup) await endTree(l.setup); await l.run?.stop(); if (l.runs.length) await this.sweep(l.marks, l.runs); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
+  async close() { clearInterval(this.timer); await Promise.all([...this.live.values()].map(async (l) => { l.turn++; this.goOn(l); if (l.setup) await endTree(l.setup); await this.uncheck(l); await l.run?.stop(); if (l.runs.length) await this.sweep(l.marks, l.runs); l.run = undefined; l.snapAgain = undefined; await l.snapping })); this.store.close() }
 }
 interface Live { pidOf?: Map<string, number> }
 

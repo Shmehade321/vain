@@ -2,7 +2,6 @@
 export const estimate = (text: string) => Math.ceil(text.length / 4)
 export const tokens = (n: number) => (n < 1000 ? String(Math.round(n)) : n < 100_000 ? (n / 1000).toFixed(1) + 'k' : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M')
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
-export const weighted = (u: { input: number; cacheWrite: number; cacheRead: number; output: number }) => u.input + u.cacheWrite * 1.25 + u.cacheRead * 0.1 + u.output * 5
 export function ago(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
   if (s < 60) return s + 's'

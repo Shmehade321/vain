@@ -1,4 +1,5 @@
-import type { AgentCode, Approvals, Ask, Item, KitItem, Usage } from '../../shared/events.ts'
+import type { AgentCode, Approvals, Ask, Counts, Item, KitItem, Usage } from '../../shared/events.ts'
+import type { Level, Rung } from '../../shared/models.ts'
 import type { Ended } from '../causes.ts'
 
 export interface Step {
@@ -26,7 +27,9 @@ export interface Host {
   now(agent: string, now: string): void
   item(agent: string, item: Omit<Item, 't'>): void
   itemDone(agent: string, id: string, patch: Partial<Item>): void
-  usage(agent: string, usage: Usage, delta: { input: number; cacheWrite: number; cacheRead: number; output: number }): void
+  usage(agent: string, usage: Usage, delta: Counts, model?: string): void
+  /** The session starts on a cheaper setting. */
+  level(level: Level): void
   native(id: string): void
   /** The agent has these words, or everything handed to it so far. */
   received(text?: string): void
@@ -61,6 +64,8 @@ export interface RunOptions {
   env: Record<string, string>
   key?: string
   model?: string
+  /** Set when the session may start on a cheaper setting, or already did. `start` is the person's own choice for that. */
+  step?: { level?: Level; start?: Rung }
   approvals: Approvals
   kit: KitItem[]
   servers: Record<string, unknown>

@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import type { CanUseTool, HookCallback, Options, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { Question } from '../../shared/events.ts'
+import type { Counts, Question } from '../../shared/events.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
+import { add, merge, smaller, taken } from '../../shared/models.ts'
 import { direct } from '../find.ts'
 import { hashFile } from '../git.ts'
 import { inside, own } from '../paths.ts'
@@ -16,7 +17,8 @@ import type { Host, Run, RunOptions, Step } from './types.ts'
 const FOREVER = 2_000_000
 const WRITES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 type Input = Record<string, unknown>
-type Counts = { input: number; cacheWrite: number; cacheRead: number; output: number }
+/** Claude Code adds the size of the context window to some names. */
+const named = (m: string) => m.replace(/\[.*\]$/, '')
 const NONE: Counts = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
@@ -88,6 +90,11 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const open = new Map<string, { agent: string; step: Step }>()
   const gates = new Map<string, { wait: Promise<void>; open: () => void }>(), notes = new Map<string, string[]>()
   const seen = new Set<string>(), totals = new Map<string, Counts>(Object.entries(o.used).map(([k, u]) => [k, { input: u.input, cacheWrite: u.cacheWrite, cacheRead: u.cacheRead, output: u.output }]))
+  // An earlier program may have been ended before it gave its own count. Its last steps are in `since`.
+  const was = o.used.main?.exactBy ? merge(o.used.main.exactBy, o.used.main.since) : { '': Object.values(o.used).reduce((n, u) => add(n, u), NONE) }
+  let since: Record<string, Counts> = {}, counted = was, level = o.step?.level
+  if (o.step && !level) { const small = o.step.start ?? smaller('claude', o.model ?? ''); if (small) { level = { small, full: o.model ? { model: o.model } : {}, up: false }; host.level(level) } }
+  const small = level && !level.up ? level.small : {}, model = small.model ?? o.model
   const stopped = new Set<string>(), told = new Set<string>()
   const contexts = new Map<string, number>()
   let window: number | undefined, stopping = false, ended = false, asked = false, waiting = true, child: ChildProcess | undefined, stderr = ''
@@ -203,7 +210,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const options: Options = {
     cwd: o.dir, env: { ...billed(o.env, o.key), CLAUDE_AGENT_SDK_CLIENT_APP: 'vain' },
     pathToClaudeCodeExecutable: o.program, executable: 'node',
-    ...(o.model ? { model: o.model } : {}), ...(o.resume ? { resume: o.resume } : {}),
+    ...(model ? { model } : {}), ...(small.effort ? { effort: small.effort as Options['effort'] } : {}), ...(o.resume ? { resume: o.resume } : {}),
     systemPrompt: { type: 'preset', preset: 'claude_code', ...(written ? { append: `The repository's own instructions (CLAUDE.md):\n\n${written}` } : {}) },
     settingSources: o.trust ? ['user', 'project', 'local'] : ['user'], projectConfigRoot: o.root,
     additionalDirectories: [o.outputs], permissionMode: 'default', canUseTool,
@@ -240,14 +247,22 @@ export function startClaude(o: RunOptions, host: Host): Run {
     if (!seen.has(m.message.id)) { seen.add(m.message.id); delta.input = u.input_tokens; delta.cacheWrite = u.cache_creation_input_tokens ?? 0; delta.cacheRead = u.cache_read_input_tokens ?? 0 }
     const next = { input: t.input + delta.input, cacheWrite: t.cacheWrite + delta.cacheWrite, cacheRead: t.cacheRead + delta.cacheRead, output: t.output + delta.output }
     totals.set(agent, next)
+    const ran = named(m.message.model)
+    since = merge(since, { [ran]: delta })
     if (!m.error) contexts.set(agent, u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0))
-    if (!m.error) host.usage(agent, { context: contexts.get(agent)!, window, ...next }, delta)
+    if (!m.error) host.usage(agent, { context: contexts.get(agent)!, window, ...next, ...(agent === 'main' ? { exactBy: counted, since } : {}) }, delta, ran)
+    // The main agent keeps the sum of all agents since the program's last own count.
+    if (!m.error && agent !== 'main') host.usage('main', { context: contexts.get('main') ?? 0, window, ...(totals.get('main') ?? NONE), exactBy: counted, since }, NONE)
     m.message.content.forEach((c, n) => { if (c.type === 'text' && c.text.trim() && !m.error) host.item(agent, { id: `${m.uuid}-${n}`, kind: 'say', text: plain(c.text), cat: 'chat', sent: estimate(c.text), end: Date.now() }) })
   }
 
+  /** What Claude Code's count already held when this program started. It saves its totals with the conversation, but not when it is ended in the middle of a turn, and does not say so. */
+  let kept: Record<string, Counts> | undefined
   /** Claude Code's own count for the whole session. The running count above estimates output. */
-  function exact(by: Extract<SDKMessage, { type: 'result' }>['modelUsage']): Counts {
-    return Object.values(by).reduce((n, u) => ({ input: n.input + u.inputTokens, cacheWrite: n.cacheWrite + u.cacheCreationInputTokens, cacheRead: n.cacheRead + u.cacheReadInputTokens, output: n.output + u.outputTokens }), o.used.main?.exact ?? NONE)
+  function exact(used: Extract<SDKMessage, { type: 'result' }>['modelUsage']): Record<string, Counts> {
+    const all = Object.entries(used).reduce((n, [m, u]) => merge(n, { [named(m)]: { input: u.inputTokens, cacheWrite: u.cacheCreationInputTokens, cacheRead: u.cacheReadInputTokens, output: u.outputTokens } }), {} as Record<string, Counts>)
+    if (!kept) { const old = taken(all) - taken(since), off = (x: Record<string, Counts>) => Math.abs(taken(x) - old); kept = [o.resume ? o.used.main?.exactBy ?? {} : {}, o.resume ? was : {}].reduce((a, b) => (off(b) < off(a) ? b : a), {}) }
+    return merge(merge(was, all), Object.fromEntries(Object.entries(kept).map(([m, c]) => [m, { input: -c.input, cacheWrite: -c.cacheWrite, cacheRead: -c.cacheRead, output: -c.output }])))
   }
 
   async function read() {
@@ -272,7 +287,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
         first = false
         working.delete('main')
         const t = totals.get('main')
-        if (t) host.usage('main', { context: contexts.get('main') ?? 0, window, ...t, exact: exact(m.modelUsage), cost: (o.used.main?.cost ?? 0) + m.total_cost_usd }, NONE)
+        if (t) { counted = exact(m.modelUsage); since = {} }
+        if (t) host.usage('main', { context: contexts.get('main') ?? 0, window, ...t, exactBy: counted, since, cost: (taken(kept) ? 0 : (o.used.main?.cost ?? 0)) + m.total_cost_usd }, NONE)
         host.state('main', 'done', 'Finished')
         if (!asked) { asked = true; q.getContextUsage().then((c) => { const cost: Record<string, number> = {}; for (const t of c.mcpTools ?? []) cost[`mcp:${t.serverName}`] = (cost[`mcp:${t.serverName}`] ?? 0) + t.tokens; host.costs(cost) }).catch(() => {}) }
       } else if (m.type === 'system') {

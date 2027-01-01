@@ -2,6 +2,7 @@ import { AgentTag } from './icons.tsx'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { AgentKind, Ask, StopAction } from '../shared/events.ts'
 import { plural, tokens } from '../shared/format.ts'
+import { rungName } from '../shared/models.ts'
 import type { AgentState, SessionState } from '../shared/state.ts'
 import { Button, Markdown } from './bits.tsx'
 import { AGENT, app, attempt, call, drafts, set, toast } from './store.ts'
@@ -85,7 +86,7 @@ export function Dock({ s, a, openAgent }: { s: SessionState; a: AgentState; open
       <textarea id="reply" ref={box} rows={2} aria-label={label} placeholder={label} value={text} onInput={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }} />
       <div class="foot">
         <Button class="loaded" onClick={() => set({ tab: 'Context' })}>{on ? `${on} of ${s.kit.length} tools and skills loaded` : s.kit.length ? 'No extra tools loaded' : s.agent === 'antigravity' ? 'Loads all its own tools' : 'No tools to load'}</Button>
-        <span class="grow" />{s.model && <span>{s.model}</span>}<AgentTag k={s.agent} />
+        <span class="grow" />{s.level && !s.level.up ? <span>{rungName(s.level.small, s.model ?? 'Usual model')}</span> : (s.model ?? s.level?.full.model) && <span>{s.model ?? s.level?.full.model}</span>}<AgentTag k={s.agent} />
         <Button kind="go" class="send" aria-label="Send" disabled={!text.trim() || busy} onClick={() => void send()}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" /></svg></Button>
       </div>
     </div>

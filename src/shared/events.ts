@@ -1,3 +1,5 @@
+import type { Level } from './models.ts'
+
 /** Everything that can happen in a session. A session is the ordered list of these. */
 
 export const SCHEMA = 1
@@ -42,7 +44,8 @@ export interface KitItem {
 /** One file change by an agent's own file tool, as Git object ids. Null means the file did not exist. */
 export interface Edit { path: string; before: string | null; after: string | null }
 
-export interface Usage { context: number; window?: number; input: number; cacheWrite: number; cacheRead: number; output: number; cost?: number; /** The agent program's own count for the whole session, subagents included. */ exact?: { input: number; cacheWrite: number; cacheRead: number; output: number } }
+export interface Counts { input: number; cacheWrite: number; cacheRead: number; output: number }
+export interface Usage extends Counts { context: number; window?: number; cost?: number; /** The same tokens by model. */ by?: Record<string, Counts>; /** The agent program's own count for the whole session by model, subagents included. */ exactBy?: Record<string, Counts>; /** What was used since that count, by every agent. */ since?: Record<string, Counts> }
 
 export interface Item {
   id: string
@@ -101,6 +104,8 @@ export interface Created {
   model?: string
   approvals: Approvals
   setup?: Setup
+  /** Run when the agent says it is finished, to decide whether a session that started small moves up. */
+  check?: string
   kit: KitItem[]
   prompt: string
 }
@@ -120,6 +125,7 @@ export type Body =
   | { type: 'stop'; agent: string; stop: Stop }
   | { type: 'cleared'; agent: string; how: string }
   | { type: 'native'; id: string }
+  | { type: 'level'; level: Level }
   | { type: 'approvals'; approvals: Approvals }
   | { type: 'kit'; kit: KitItem[] }
   | { type: 'handover'; at: number }
