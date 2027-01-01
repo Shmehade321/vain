@@ -8,7 +8,7 @@ export function handover(s: SessionState, files: FileDiff[]): string {
   const asked = main.items.filter((i) => i.kind === 'user').map((i) => i.text)
   const said = main.items.filter((i) => i.kind === 'say').slice(-2).map((i) => i.text)
   const last = new Map<string, boolean>()
-  for (const i of all) if (i.kind === 'tool' && i.verb === 'Ran' && i.ok !== undefined && !i.refused) last.set(oneLine(i.text, 160), i.ok)
+  for (const i of all) if (i.kind === 'tool' && i.verb === 'Ran' && i.ok !== undefined && !i.refused && !i.unrun) last.set(oneLine(i.text, 160), i.ok)
   const checks = [...last].filter(([c]) => /test|lint|check|build|tsc/i.test(c)).slice(-6)
   const failing = [...last].filter(([, ok]) => !ok).slice(-4)
   const part = (h: string, l: string[]) => (l.length ? `\n${h}\n${l.map((x) => `- ${x}`).join('\n')}\n` : '')

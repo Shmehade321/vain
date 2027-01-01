@@ -55,6 +55,8 @@ export interface Item {
   ok?: boolean
   /** The person said no, so it never happened. */
   refused?: boolean
+  /** It ended before it ran, such as by a pause at the question. */
+  unrun?: boolean
   res?: string
   /** Estimated tokens the agent received, and what they would have been untrimmed. */
   sent?: number
