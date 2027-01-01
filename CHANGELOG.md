@@ -6,7 +6,7 @@ The first public beta. Run Claude, Codex and Google Antigravity side by side, se
 
 ### What you need
 
-- macOS on Apple Silicon or Intel, or Windows. macOS on Apple Silicon has been used with real accounts. Windows and Intel Macs have not been tried by hand yet; on Windows all automatic checks pass.
+- macOS on Apple Silicon or Intel, or Windows. macOS on Apple Silicon has been used with real accounts. Windows and Intel Macs have not been tried by hand yet. The automatic checks run a session in the finished app on both.
 - git, and at least one of Claude Code 2.1.326, Codex 0.180.0 or the Antigravity CLI 1.6.7, or newer.
 - **For Claude, an API key.** Anthropic does not let other apps use a Claude plan without its approval. Max, Ultra and Team plans include [monthly API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) that can pay for it.
 - For Codex and Antigravity, your own plan or an API key.
