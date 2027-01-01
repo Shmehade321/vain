@@ -79,13 +79,15 @@ describe.each(['claude', 'codex'] as const)('starting small with real %s', (agen
     const b = await begin(agent, ok, { model }); await finished(b); expect(how(api.reqs.at(-1))).toBe(agent === 'claude' ? 'claude-sonnet-5-6 low' : 'gpt-6.1-sol low')
     await m.up(b); await m.send(b, 'main', 'Go on'); await until(() => api.reqs.length > 2, 'the next turn'); await finished(b); expect(how(api.reqs.at(-1))).toBe(FULL)
   }, 60_000)
-  it('asks the person\'s model for one short look when the check passes, and moves up when it finds something', async () => {
+  it('asks the person\'s model for one short look when the check passes, and the smaller one fixes what it finds', async () => {
     await open(agent); m.settings.look = true
     const looks = (b: any) => JSON.stringify(b.messages ?? b.input).includes('Another agent says it has finished')
     const id = await begin(agent, (b) => { const t = JSON.stringify(b.messages ?? b.input); return looks(b) ? { text: 'cart.js ignores LOOKSAYS discounts' } : t.includes('echo right2') || (t.includes('echo right') && !t.includes('LOOKSAYS')) ? { text: 'done' } : { tools: [write(agent, t.includes('LOOKSAYS') ? 'right2' : 'right')] } }, { model }); await finished(id)
     const asked = api.reqs.filter(looks); expect(asked).toHaveLength(1); expect(how(asked[0])).toBe(FULL)
+    // It is a question, not an agent: most of an agent's start is left out.
+    expect(JSON.stringify(asked[0]).length).toBeLessThan(agent === 'claude' ? 6_000 : 30_000)
     const q = JSON.stringify(asked[0].messages ?? asked[0].input); expect(q).toContain('MAINTASK'); expect(q).toContain('+right'); expect(q).not.toContain('echo right')
-    expect(api.reqs.map(how)).toEqual([SMALL, SMALL, FULL, FULL, FULL]); expect(checks(id)).toEqual(['Passed', 'Passed']); expect(s(id).level).toMatchObject({ up: true })
+    expect(api.reqs.map(how)).toEqual([SMALL, SMALL, FULL, SMALL, SMALL]); expect(checks(id)).toEqual(['Passed', 'Passed']); expect(s(id).level).toMatchObject({ up: false })
     const by = usedBy(s(id)); expect(Object.values(by).reduce((n, u) => n + u.output, 0)).toBe(100)
     expect(s(id).agents.find((a) => a.name === 'Second look')).toMatchObject({ code: 'done', now: 'Found something' })
   }, 60_000)

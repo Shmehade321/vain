@@ -53,6 +53,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const finish = (e: { code?: number | null; signal?: string | null; stderr: string; reported?: { kind?: string; message: string; status?: number } }) => { if (ended || stopping) return; ended = true; host.ended(e) }
 
   const config: Record<string, unknown> = {
+    ...(o.bare ? { web_search: 'disabled', project_doc_max_bytes: 0, 'skills.include_instructions': false, include_permissions_instructions: false, include_apps_instructions: false, include_collaboration_mode_instructions: false, include_environment_context: false, ...Object.fromEntries(['multi_agent', 'multi_agent_v2', 'apps', 'goals', 'image_generation', 'shell_tool', 'code_mode_host'].map((f) => [`features.${f}`, false])) } : {}),
     ...(limit ? { tool_output_token_limit: limit } : {}),
     ...Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && !k.on).map((k) => { const from = /^mcp:(.+@.+)\/[^/]*$/.exec(k.id)?.[1]; return [`${from ? `plugins.${key(from)}.` : ''}mcp_servers.${key(k.name)}.enabled`, false] })),
     'skills.config': o.kit.filter((k) => k.kind === 'skill' && !k.on && o.servers[k.id]).flatMap((k) => { const at = String(o.servers[k.id]); return [...new Set([at, inCopy(at, o.root, o.dir)])].map((path) => ({ path, enabled: false })) }),
@@ -60,7 +61,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
   const ready = (async () => {
     await rpc.hello()
-    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}) }
+    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
     main = r.thread.id; model = r.model ?? model
     if (o.step && !level) {

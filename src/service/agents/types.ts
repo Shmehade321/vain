@@ -77,6 +77,8 @@ export interface RunOptions {
   /** What each agent used before this start. */
   used: Record<string, Usage>
   trimOver: number
+  /** Only a question to the model: these are all its instructions, and it gets no tools. Much smaller than an agent's start. */
+  bare?: string
 }
 
 export interface Run {

@@ -4,6 +4,7 @@ import type { FileDiff } from '../shared/protocol.ts'
 import type { Host, Run, RunOptions } from './agents/types.ts'
 
 const ASKED = 12_000, DIFF = 60_000
+export const ROLE = 'You review code changes. Answer in plain text.'
 /** A short, separate question costs far less than sending the whole conversation to a dearer model. */
 export function question(asked: string[], files: FileDiff[]): string {
   const diff = files.map((f) => `### ${f.old ? `${f.old} to ` : ''}${f.path} (${f.status})\n${f.binary ? 'Binary file' : f.hunks}${f.cut ? '\n[the rest of this file is not shown]' : ''}`).join('\n\n')
@@ -21,7 +22,7 @@ ${diff.length > DIFF ? `${diff.slice(0, DIFF)}\n[more changes are not shown, so 
 }
 /** What is wrong, or an empty text when nothing is. */
 export const verdict = (answer: string) => (/^\W*ok\b\W*$/i.test(answer.trim()) ? '' : answer.trim())
-export const found = (wrong: string) => `The work so far was done with a cheaper setting. A second look at the changes, without the rest of the code, found this:\n\n${wrong.slice(0, 6_000)}\n\nCheck each point against the request and the code. Fix what is really wrong, leave the rest, and run the tests.`
+export const found = (wrong: string) => `A reviewer who saw only the request and the changes, not the rest of the code, says this. The reviewer can be wrong:\n\n${wrong.slice(0, 6_000)}\n\nCheck each point against the request and the code. Fix what is really wrong, leave the rest as it is, and run the tests.`
 
 /** Asks one question in a conversation of its own. Undefined when no answer came. */
 export function look(start: (o: RunOptions, host: Host) => Run, o: RunOptions, words: string, on: { pid(pid: number): void; usage(u: Usage): void }): { answer: Promise<string | undefined>; stop(): Promise<boolean> } {

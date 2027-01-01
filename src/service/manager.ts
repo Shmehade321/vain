@@ -23,7 +23,7 @@ import { inside } from './paths.ts'
 import { brought, covers } from './trust.ts'
 import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
-import { found, look, question, verdict } from './review.ts'
+import { ROLE, found, look, question, verdict } from './review.ts'
 import { failed, inconclusive, looped } from './step.ts'
 import { loadSdk } from './sdk.ts'
 import type { Store } from './store.ts'
@@ -72,6 +72,8 @@ interface Live {
   check?: { pid?: number; look?: { stop(): Promise<boolean> } }
   /** The state of the files the last check looked at. */
   checked?: string
+  /** How many messages of the person the last second look covered. Each gets one look at most. */
+  looked?: number
 }
 
 export class Manager {
@@ -449,11 +451,12 @@ export class Manager {
     while (mine() && l.paused) await new Promise<void>((go) => l.resumed.push(go))
     if (!mine()) return
     l.checked = files
-    if (ok) return s.level!.up || !this.settings.look ? finish() : this.look(id, l, me, mine, finish)
+    if (ok) return s.level!.up || !this.settings.look || l.looked === this.asked(s).length ? finish() : this.look(id, l, me, mine, finish)
     if (inconclusive(r)) { this.note(id, `The check "${command}" could not finish, so nothing tested this work.`); return finish() }
     if (s.level!.up) { this.note(id, `The check "${command}" still fails with the stronger setting. If it failed before this session too, change or clear the check command for this folder, because each failure costs a second pass.`); return finish() }
     await this.up(id, failed(command, out), 'The check failed')
   }
+  private asked(s: SessionState) { return s.agents[0]!.items.filter((i) => i.kind === 'user').map((i) => i.text) }
   /** The person's own model looks at the changes once, in a short conversation of its own. Tests miss what nobody wrote a test for. */
   private async look(id: string, l: Live, me: NonNullable<Live['check']>, mine: () => boolean, finish: () => void) {
     const s = this.state(id), program = this.agents.find((a) => a.kind === s.agent)?.path
@@ -464,12 +467,12 @@ export class Manager {
     // Nothing changed, so there is nothing to look at.
     if (!files.length) return finish()
     l.runs.push(o.env.VAIN_RUN!)
-    const agent = `look-${Date.now()}`, asked = s.agents[0]!.items.filter((i) => i.kind === 'user').map((i) => i.text)
+    const agent = `look-${Date.now()}`, asked = this.asked(s)
     this.emit(id, { type: 'agent', id: agent, name: 'Second look', parent: 'main' })
     this.emit(id, { type: 'now', agent, now: 'Reading the changes' })
     const over = (code: 'done' | 'stopped', now: string) => { if (this.live.get(id) === l && this.agent(id, agent).code !== 'stopped') this.emit(id, { type: 'agentState', agent, code, now }) }
-    const one = look(START[s.agent], { ...o, model: s.level!.full.model ?? s.model, step: undefined, resume: undefined, used: {}, approvals: 'ask', kit: s.kit.map((k) => ({ ...k, on: false })), trimOver: 0 }, question(asked, files), { pid: (pid) => { me.pid = pid }, usage: (usage) => { if (this.live.get(id) === l) this.emit(id, { type: 'usage', agent, usage }) } })
-    me.look = one
+    const one = look(START[s.agent], { ...o, model: s.level!.full.model ?? s.model, step: undefined, bare: ROLE, resume: undefined, used: {}, approvals: 'ask', kit: s.kit.map((k) => ({ ...k, on: false })), trimOver: 0 }, question(asked, files), { pid: (pid) => { me.pid = pid }, usage: (usage) => { if (this.live.get(id) === l) this.emit(id, { type: 'usage', agent, usage }) } })
+    me.look = one; l.looked = asked.length
     const answer = await one.answer
     me.look = undefined; me.pid = undefined
     await one.stop()
@@ -480,7 +483,12 @@ export class Manager {
     if (!mine()) return
     if (answer === undefined) this.note(id, 'The second look gave no answer, so only the tests checked this work.')
     if (!wrong) return finish()
-    await this.up(id, found(wrong), 'A second look found something')
+    // Reading is the cheap part for the dearer model. Checking and fixing stays with the cheaper one, and the tests run again.
+    l.check = undefined
+    this.note(id, `A second look by ${rungName(s.level!.full, 'your own model')} found something, so ${rungName(s.level!.small)} checks it.`)
+    this.say(l, 'main', found(wrong), 'note')
+    if (!l.run) return this.begin(id)
+    l.run.send(this.waiting(l))
   }
   /** Goes on with the person's own model and effort. The same conversation continues. */
   async up(id: string, words?: string, why = 'You asked for it') {
