@@ -55,7 +55,8 @@ export function rung(text = ''): Rung | undefined {
 export function smaller(agent: AgentKind, model: string): Rung | undefined {
   // Half the price of Opus, and it passed the same 8 long runs. Low effort on the same model saved only 6%.
   if (agent === 'claude') return /opus|fable/i.test(model) ? { model: 'claude-sonnet-5-6', effort: 'medium' } : { effort: 'low' }
-  if (agent === 'codex' && /^gpt-6(\.\d)?-astra/.test(model)) return { model: 'gpt-6.2-sol' }
+  // Terra passed 4 of 4 long runs and moved a ChatGPT plan's limit far less. Sol failed one and moved it almost as much as Astra. Luna failed one.
+  if (agent === 'codex' && /^gpt-6(\.\d)?-astra/.test(model)) return { model: 'gpt-6.1-terra' }
   return undefined
 }
 export const rungName = (r: Rung, usual = 'the usual model') => `${r.model ?? usual}${r.effort ? ` at ${r.effort} effort` : ''}`

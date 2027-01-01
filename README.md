@@ -8,13 +8,13 @@ Run several coding agents at once, see what each one is doing, and find out why 
 
 Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and [Google Antigravity](https://antigravity.google) you already have. It runs on your own computer, with your own Claude API key, and your own plan or API key for Codex and Antigravity. It is not made or endorsed by Anthropic, OpenAI or Google.
 
-> **This is a beta.** Three ways to save tokens are experimental and off at first. Two saved very little in our first tests, and the third saves money with an API key, but not on a ChatGPT plan, and one of six test tasks failed with it. See [Benchmark](#benchmark).
+> **This is a beta.** Three ways to save tokens are experimental and off at first. Two saved very little in our first tests, and the third, starting on a smaller model, saved more than half on easy tasks. Harder work is not measured yet. See [Benchmark](#benchmark).
 
 ## What it does
 
 - **Shows every agent on one timeline.** Taller blocks used more tokens, dashed outlines were trimmed, red failed.
 - **Shows what is running.** Subagents, dev servers, test runs and tool servers, with their load, their log and a Stop button.
-- **Starts small (experimental, off at first).** A session begins on a cheaper setting. For Claude that is Sonnet instead of Opus. For Codex it needs an API key or a start you name. When the agent says it is finished, vain runs your test command. If that fails, your own model goes on in the same conversation. If it passes, your own model reads the request and the changes once, and takes over only if it finds a mistake. Neither catches everything.
+- **Starts small (experimental, off at first).** A session begins on a cheaper setting. For Claude that is Sonnet instead of Opus, for Codex GPT-6.1 Terra instead of Astra. When the agent says it is finished, vain runs your test command. If that fails, your own model goes on in the same conversation. If it passes, your own model reads the request and the changes once, and takes over only if it finds a mistake. Neither catches everything.
 - **Loads only what a task needs (experimental, off at first).** As you type, vain picks the skills and tool servers your words mention and tells you why. You can switch any of them. Antigravity always loads everything it has.
 - **Trims long command output (experimental, off at first).** The start, the end and every error stay. The agent can open the complete output, and so can you.
 - **Holds an agent that goes in circles.** After the same failure three times, vain pauses it before it spends more. Continue, redirect it, or undo its edits. Other agents keep working.

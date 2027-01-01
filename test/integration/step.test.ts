@@ -16,7 +16,7 @@ const saved = { ...process.env }
 afterEach(async () => { await m.close(); api.close(); Object.assign(process.env, saved); w.clean() })
 /** The check passes once cart.js says "right". */
 const CHECK = `node -e "const ok = require('fs').readFileSync('cart.js', 'utf8').includes('right'); console.log(ok ? 'fine' : 'CHECKSAYS wrong total'); process.exit(ok ? 0 : 1)"`
-async function open(agent: 'claude' | 'codex', starts = agent === 'codex' ? 'gpt-6.2-sol' : '') {
+async function open(agent: 'claude' | 'codex', starts = '') {
   w = world(`step ${agent}`); api = await (agent === 'claude' ? anthropic : openai)(() => ({ text: 'ok' }))
   const e = env(w, agent === 'claude' ? { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'sk-local-test-0001' } : { STUB_KEY: 'x' })
   for (const k of Object.keys(process.env)) delete process.env[k]
@@ -43,7 +43,7 @@ const script = (agent: string): Script => (b) => {
 
 describe.each(['claude', 'codex'] as const)('starting small with real %s', (agent) => {
   const model = agent === 'claude' ? 'claude-opus-5-6' : undefined
-  const SMALL = agent === 'claude' ? 'claude-sonnet-5-6 medium' : 'gpt-6.2-sol high', FULL = agent === 'claude' ? 'claude-opus-5-6 medium' : 'gpt-6.3-astra high'
+  const SMALL = agent === 'claude' ? 'claude-sonnet-5-6 medium' : 'gpt-6.1-terra high', FULL = agent === 'claude' ? 'claude-opus-5-6 medium' : 'gpt-6.3-astra high'
 
   it('moves up in the same conversation when the check fails', async () => {
     await open(agent); const id = await begin(agent, script(agent), { model }); await finished(id)
@@ -51,7 +51,7 @@ describe.each(['claude', 'codex'] as const)('starting small with real %s', (agen
     expect(JSON.stringify(api.reqs[2].messages ?? api.reqs[2].input)).toContain('echo wrong')
     expect(checks(id)).toEqual(['Exit code 1', 'Passed']); expect(s(id).level).toMatchObject({ up: true })
     const by = usedBy(s(id)); expect(Object.values(by).reduce((n, u) => n + u.output, 0)).toBe(80)
-    if (agent === 'codex') { expect(Object.keys(by).sort()).toEqual(['gpt-6.2-sol', 'gpt-6.3-astra']); expect(by['gpt-6.2-sol']!.output).toBe(40) }
+    if (agent === 'codex') { expect(Object.keys(by).sort()).toEqual(['gpt-6.1-terra', 'gpt-6.3-astra']); expect(by['gpt-6.1-terra']!.output).toBe(40) }
     expect(spent(by)).toBeGreaterThan(0)
   }, 60_000)
   it('stays small when the check passes, and asks nothing more of the model', async () => {
@@ -96,9 +96,6 @@ describe.each(['claude', 'codex'] as const)('starting small with real %s', (agen
     expect(Object.values(usedBy(s(id))).reduce((n, u) => n + u.output, 0)).toBe(60)
   }, 60_000)
 })
-it('does not choose a smaller start for Codex on a plan', async () => {
-  await open('codex', ''); const id = await begin('codex', () => ({ text: 'ok' })); await finished(id); expect(how(api.reqs[0])).toBe('gpt-6.3-astra high'); expect(s(id).level).toBeUndefined()
-}, 60_000)
 it('stops a check that is still running, with the session', async () => {
   await open('claude'); const id = await begin('claude', script('claude'), { check: 'node -e "setTimeout(() => {}, 60000)"' })
   const t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
