@@ -133,9 +133,10 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     host.state('main', 'work', 'Thinking')
     rpc.call('session/prompt', { sessionId: session, prompt: [{ type: 'text', text }] }, 0).then((r) => over(mine, r), (e) => {
       if (stopping || ended) return
-      if (!/waiting for a permission/.test(e.message)) return report(e)
-      // A question opened while the words were on their way.
-      flight.splice(flight.indexOf(mine), 1); next.unshift([text, words]); drain()
+      if (!/Can't add this prompt/.test(e.message)) return report(e)
+      // A question opened, or the turn was cancelled, while the words were on their way. They wait for their next chance.
+      next.unshift([text, words]); mine.seen = true
+      if (flight.length > 1) { flight.splice(flight.indexOf(mine), 1); setTimeout(drain, 100) } else over(mine, { stopReason: 'cancelled' })
     })
   }
   function drain() { if (!cut && !open && !stopping && !ended && !held.has('main')) for (const [t, w] of next.splice(0)) prompt(t, w) }

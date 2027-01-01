@@ -2,7 +2,7 @@ import { AgentIcon } from './icons.tsx'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { AGENTS, type AgentKind, type Approvals } from '../shared/events.ts'
 import { plural, tokens } from '../shared/format.ts'
-import { type Choice, pick } from '../shared/picker.ts'
+import { type Choice, firstAgent, pick } from '../shared/picker.ts'
 import type { RepoInfo } from '../shared/protocol.ts'
 import { Button, Switch } from './bits.tsx'
 import { signIn } from './dock.tsx'
@@ -24,7 +24,7 @@ export function NewSession() {
       if (!on) return
       const p = app.settings.repos[r.root]
       setRepo(r); setCommand(r.setup.command); setCopy(r.setup.copy)
-      if (!touched.current) setAgent(p?.agent ?? (app.agents.find((a) => a.found)?.kind ?? 'claude'))
+      if (!touched.current) setAgent(p?.agent ?? firstAgent(app.agents))
       setApprovals(p?.approvals ?? 'ask')
     }, (e: Error) => on && setProblem(e.message))
     return () => { on = false }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { explain } from '../../src/service/causes.ts'
 import { Detector, signature } from '../../src/service/detector.ts'
 import { launched } from '../../src/service/manager.ts'
-import { pick, type Choice } from '../../src/shared/picker.ts'
+import { firstAgent, pick, type Choice } from '../../src/shared/picker.ts'
 import { plain, reveal } from '../../src/shared/format.ts'
 import { clean, DEFAULTS } from '../../src/shared/settings.ts'
 
@@ -47,6 +47,11 @@ describe('causes', () => {
 })
 
 describe('choosing tools', () => {
+  test('starts with Claude Code unless it is known to be missing', () => {
+    const a = (kind: 'claude' | 'codex' | 'antigravity', found = true) => ({ kind, found })
+    expect(firstAgent([])).toBe('claude'); expect(firstAgent([a('antigravity')])).toBe('claude'); expect(firstAgent([a('claude'), a('codex')])).toBe('claude')
+    expect(firstAgent([a('claude', false), a('codex', false), a('antigravity')])).toBe('antigravity'); expect(firstAgent([a('claude', false)])).toBe('claude')
+  })
   const kit: Choice[] = [['playwright', 'Browser automation'], ['postgres', 'Query things'], ['figma', ''], ['release-notes', 'Write a changelog for a version'], ['invoice-pdf', 'Render customer invoice documents as PDF']].map(([name, desc]) => ({ id: 'x:' + name, kind: 'skill', name: name!, desc: desc! }))
   const on = (t: string, r = {}, n = {}) => pick(t, kit, r, n).filter((k) => k.on).map((k) => k.name)
   test('matches the task', () => {
