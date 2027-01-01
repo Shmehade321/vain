@@ -1,3 +1,4 @@
+import { AgentTag } from './icons.tsx'
 import { useState } from 'preact/hooks'
 import type { AgentKind } from '../shared/events.ts'
 import type { AgentInfo } from '../shared/protocol.ts'
@@ -36,7 +37,7 @@ function Num({ label, value, set, ...r }: { label: string; value: number; min: n
 function Agent({ a, s, put }: { a: AgentInfo; s: S; put: (p: Partial<S>) => void }) {
   const [key, setKey] = useState(''), k: AgentKind = a.kind, byKey = s.auth[k] === 'key'
   const save = async (v: string | null) => { const bad = await bridge.setKey(k, v); if (bad) return toast(bad, true); setKey(''); toast(v ? 'Key saved, encrypted by your computer.' : 'Key removed.'); put({ auth: { ...s.auth, [k]: v ? 'key' : 'plan' } }) }
-  return <section class="agent"><h3>{AGENT[k]}</h3>
+  return <section class="agent"><h3><AgentTag k={k} /></h3>
     <p class={a.found && !a.tooOld ? '' : 'bad'}>{a.found ? (a.tooOld ? `Version ${a.version} is too old. Vain needs ${a.tooOld} or newer.` : `Version ${a.version}`) : (a.error ?? 'Not found on this computer.')}{a.path && <span class="hint mono"> {a.path}</span>}</p>
     {a.found && <p>{a.signedIn === undefined ? 'Checking the sign-in' : a.signedIn ? `Signed in: ${a.account}` : 'Not signed in'}</p>}
     {a.envKey && !byKey && <p class="hint">An API key is set in your computer's environment. {AGENT[k]} may bill that key instead of your plan.</p>}

@@ -1,3 +1,4 @@
+import { AgentTag } from './icons.tsx'
 import { useMemo, useState } from 'preact/hooks'
 import { ago, plural } from '../shared/format.ts'
 import { CODE_NAME, group, type Group, running, statusLine } from '../shared/state.ts'
@@ -23,12 +24,12 @@ export function Sidebar({ now }: { now: number }) {
           return <button type="button" key={s.id} class="session" aria-current={on ? 'true' : undefined} onClick={() => set({ view: { at: 'session', id: s.id } })}>
             <Glyph g={glyph} /><span class="name">{s.title}</span><span class="age">{ago(now - s.t0)}</span>
             <span class="status" style={{ color: INK[glyph] }}><span class="sr">{CODE_NAME[code]}: </span>{statusLine(s)}</span>
-            <span class="meta">{[s.repoName, AGENT[s.agent], subs ? plural(subs, 'subagent') : '', n ? plural(n, 'process', 'processes') : ''].filter(Boolean).join(', ')}</span></button>
+            <span class="meta"><AgentTag k={s.agent} /><span>{[s.repoName, subs ? plural(subs, 'subagent') : '', n ? plural(n, 'process', 'processes') : ''].filter(Boolean).join(', ')}</span></span></button>
         })}</section>
       })}
       {!list.length && <p class="hint">{q ? 'No session matches that filter.' : 'Your sessions will be listed here.'}</p>}
     </div>
-    <div class="accounts">{app.agents.map((a) => { const l = app.limits.find((x) => x.agent === a.kind); return <div key={a.kind}><span>{AGENT[a.kind]}</span><span>{!a.found ? 'Not found' : app.settings.auth[a.kind] === 'key' ? (a.hasKey ? 'API key' : 'Needs a key') : a.signedIn === undefined ? 'Checking' : a.signedIn ? (l?.percent !== undefined ? `${100 - l.percent}% left${l.resets ? `, resets ${new Date(l.resets).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}` : a.account) : a.envKey ? 'Key in environment' : 'Not signed in'}</span></div> })}
+    <div class="accounts">{app.agents.map((a) => { const l = app.limits.find((x) => x.agent === a.kind); return <div key={a.kind}><AgentTag k={a.kind} /><span>{!a.found ? 'Not found' : app.settings.auth[a.kind] === 'key' ? (a.hasKey ? 'API key' : 'Needs a key') : a.signedIn === undefined ? 'Checking' : a.signedIn ? (l?.percent !== undefined ? `${100 - l.percent}% left${l.resets ? `, resets ${new Date(l.resets).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}` : a.account) : a.envKey ? 'Key in environment' : 'Not signed in'}</span></div> })}
       <Button onClick={() => set({ view: { at: 'settings' } })} aria-current={app.view.at === 'settings' ? 'page' : undefined}>Settings</Button></div>
   </nav>
 }

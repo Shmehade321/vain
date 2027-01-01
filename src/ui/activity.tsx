@@ -71,7 +71,7 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
         : <><textarea class="handover" rows={12} aria-label="Handover for the new conversation" value={draft} onInput={(e) => setDraft(e.currentTarget.value)} /><div class="acts"><Button kind="go" disabled={!draft.trim() || busy} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.fresh', { id: s.id, text: draft })); setBusy(false); if (r !== undefined) setDraft(undefined) }}>Start new conversation</Button><Button kind="line" onClick={() => setDraft(undefined)}>Cancel</Button></div></>}</>}
     <h2>Tools and skills</h2>
     <p class="hint">{s.kit.length ? 'A change applies from your next message.' : 'None are installed for this agent and folder.'}</p>
-    {s.kit.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={k.why} extra={k.tokens ? `about ${tokens(k.tokens)}` : undefined} flip={() => void attempt(() => call('session.kit', { id: s.id, item: k.id, on: !k.on }))} />)}
+    {s.kit.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={k.why} extra={k.tokens ? `about ${tokens(k.tokens)} tokens` : undefined} flip={() => void attempt(() => call('session.kit', { id: s.id, item: k.id, on: !k.on }))} />)}
   </>
 }
 

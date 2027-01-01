@@ -30,6 +30,7 @@ test('a session from the task to the commit', async () => {
   await p.getByRole('button', { name: 'Use light theme' }).click(); await shot('3-held-light'); await p.getByRole('button', { name: 'Use dark theme' }).click()
   await p.getByRole('button', { name: 'Redirect' }).click(); await expect(p.locator('#reply')).toBeFocused(); await p.locator('#reply').fill('Stop raising the wait. Check what the pay button is called now, then fix that.'); await p.keyboard.press('Enter')
   await expect(p.getByText('All 12 checkout tests pass.')).toBeVisible({ timeout: 20_000 }); await expect(card).toHaveCount(0)
+  await expect(p.locator('header .tag')).toHaveText('Claude Code'); await expect(p.locator('.session .tag')).toHaveText('Claude Code'); await expect(p.locator('.say .from').first()).toBeVisible()
   await p.locator('.step', { hasText: '12 passed' }).getByRole('button').first().click(); await p.getByRole('button', { name: 'Complete output' }).click(); await expect(p.getByLabel('Step output')).toContainText('GET /api/items/350 '); await shot('4-redirected')
   await tab('Context'); await expect(p.getByText(/Trimming kept about/)).toBeVisible(); await clean(p); await shot('5-context')
   await tab('Changes'); await expect(p.getByText("+export const button = '#pay-now'")).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled(); await both(p)

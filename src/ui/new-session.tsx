@@ -1,3 +1,4 @@
+import { AgentIcon } from './icons.tsx'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { AgentKind, Approvals } from '../shared/events.ts'
 import { plural, tokens } from '../shared/format.ts'
@@ -54,7 +55,7 @@ export function NewSession() {
     <h2 class="big">What needs doing?</h2>
     <textarea class="task" rows={4} autofocus aria-label="Task" placeholder="For example: fix the flaky checkout test, or add a column to the orders database" value={text} onInput={(e) => { kept.text = e.currentTarget.value; setText(kept.text) }} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void start() } }} />
     <div class="line">
-      <div role="group" aria-label="Agent" class="pair">{(['claude', 'codex'] as const).map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}>{AGENT[k]}</Button>)}</div>
+      <div role="group" aria-label="Agent" class="pair">{(['claude', 'codex'] as const).map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}><span class={`name ${k}`}><AgentIcon k={k} size={14} /></span>{AGENT[k]}</Button>)}</div>
       {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
       <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) { setFolder(p); setLook((n) => n + 1) } }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
       <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
@@ -68,7 +69,7 @@ export function NewSession() {
       <label class="option"><input type="checkbox" checked={trust} onChange={() => setTrust(!trust)} /><span><b>Allow them</b> <span class="hint">{agent === 'claude' ? 'Otherwise the agent gets the written instructions in CLAUDE.md, and nothing else from these settings or the repository’s skills.' : 'Otherwise Codex starts without them.'} Vain asks again when they change.</span></span></label></section>}
     <section><div class="title"><h3>What it starts with</h3><span aria-live="polite">{kit === undefined ? (repo ? 'Looking for tools' : '') : kit.length ? `${chosen.filter((k) => k.on).length} of ${kit.length} loaded${out ? `, about ${tokens(out)} tokens left out` : ''}` : ''}</span></div>
       <p class="hint">{kit?.length ? 'Vain picks from your words as you type. Any switch you flip is remembered for this folder.' : kit ? 'No extra tools or skills are installed for this agent. Its own file and command tools are always there.' : 'Choose a folder to see the tools and skills it can use.'}</p>
-      {sorted.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={<>{k.why}{k.kind === 'mcp' ? <span class="kind"> · Tool server</span> : null}</>} extra={k.tokens ? `about ${tokens(k.tokens)}` : ''} flip={() => setNow({ ...now, [k.id]: !k.on })} />)}
+      {sorted.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={<>{k.why}{k.kind === 'mcp' ? <span class="kind"> · Tool server</span> : null}</>} extra={k.tokens ? `about ${tokens(k.tokens)} tokens` : ''} flip={() => setNow({ ...now, [k.id]: !k.on })} />)}
     </section>
     {repo && <details class="opts"><summary>Commands, setup and model</summary>
       <fieldset><legend>When it wants to run a command</legend>

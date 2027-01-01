@@ -4,6 +4,7 @@ import { CODE_NAME, sessionCode, type SessionState } from '../shared/state.ts'
 import { Activity, quietFor } from './activity.tsx'
 import { Button, INK, Mark, sessionGlyph } from './bits.tsx'
 import { Dock } from './dock.tsx'
+import { AgentTag, Branch, Folder } from './icons.tsx'
 import { NewSession } from './new-session.tsx'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
@@ -21,14 +22,14 @@ function Session({ s, now }: { s: SessionState; now: number }) {
   const working = s.agents.some((x) => x.code === 'work'), paused = s.agents.some((x) => x.code === 'paused'), live = working || paused || s.agents.some((x) => x.code === 'held')
   return <>
     <main><div class="center">
-      <header><h2 title={s.title}>{s.title}</h2><span class="hint">{s.repoName}, {s.branch}</span><span class="grow" /><span role="status" class="state" style={{ color: INK[sessionGlyph(code)] }}>{CODE_NAME[code]}</span>
+      <header><h2 title={s.title}>{s.title}</h2><AgentTag k={s.agent} /><span class="place"><Folder /><span>{s.repoName}</span></span><span class="place" title={s.branch}><Branch /><span>{s.branch}</span></span><span class="grow" /><span role="status" class="state" style={{ color: INK[sessionGlyph(code)] }}>{CODE_NAME[code]}</span>
         {(working || paused) && <Button kind="line" onClick={() => void attempt(() => call(paused ? 'session.unpause' : 'session.pause', { id: s.id }))}>{paused ? 'Continue all' : 'Pause all'}</Button>}
         {live && <Button kind="line" onClick={() => void attempt(() => call('agent.stop', { id: s.id, agent: 'main' }))}>Stop all</Button>}</header>
       <section class="timeline" aria-label="Timeline">
         {showLanes && <Timeline s={s} now={live ? now : 0} view={a.id} step={step} open={open} pick={(agent, item) => { viewOf.set(s.id, agent); setStep(agent, steps.get(`${s.id} ${agent}`) === item && a.id === agent ? undefined : item) }} />}
         <div class="legend"><Button aria-expanded={showLanes} onClick={() => { showLanes = !showLanes; redraw((n) => n + 1) }}>{showLanes ? 'Hide timeline' : 'Show timeline'}</Button><span class="grow">{showLanes && 'Taller means more tokens'}</span>{showLanes && ([['Files', 'var(--files)'], ['Commands', 'var(--out)'], ['Failed', 'var(--bad)'], ['Trimmed', '']] as const).map(([n, c]) => <span key={n}><i style={c ? { background: c } : { border: '1px dashed var(--edge)' }} />{n}</span>)}</div>
       </section>
-      <Transcript quiet={quietFor(a, now)} asking={s.asks.some((x) => x.agent === a.id)} session={s.id} a={a} step={step} setStep={(id) => setStep(a.id, id)} back={a.id === 'main' ? undefined : () => open('main')} />
+      <Transcript quiet={quietFor(a, now)} asking={s.asks.some((x) => x.agent === a.id)} session={s.id} k={s.agent} a={a} step={step} setStep={(id) => setStep(a.id, id)} back={a.id === 'main' ? undefined : () => open('main')} />
       <Dock s={s} a={a} openAgent={open} />
     </div></main>
     <Activity s={s} now={now} openAgent={open} />
