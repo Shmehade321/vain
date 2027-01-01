@@ -1,0 +1,18 @@
+name: Probe
+on: { push: { branches: [claude/project-thread-j5x2de] } }
+permissions: { contents: read }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - shell: bash
+        run: |
+          mkdir -p "$HOME/agy" && cd "$HOME/agy"
+          curl -fsSL -o a.zip https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.7/agy_cli_windows_x64.zip
+          echo "e2b0df191173af0652a2afe3e7007a5c191b1099f50161a0f724c10c0f40663c  a.zip" | sha256sum -c -
+          unzip -q a.zip && mv antigravity.exe agy.exe && cygpath -w "$PWD" >> "$GITHUB_PATH"
+      - run: node scripts/tmp/probe.mjs
