@@ -14,6 +14,7 @@ export function NewSession() {
   const [text, setText] = useState(kept.text), [folder, setFolder] = useState(app.settings.recents[0] ?? ''), [repo, setRepo] = useState<RepoInfo>(), [problem, setProblem] = useState<string>()
   const [agent, setAgent] = useState<AgentKind>('claude'), [approvals, setApprovals] = useState<Approvals>('ask'), [model, setModel] = useState('')
   const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false), [trust, setTrust] = useState(false), [look, setLook] = useState(0)
+  const [check, setCheck] = useState('')
   const touched = useRef(false)
 
   useEffect(() => {
@@ -23,7 +24,7 @@ export function NewSession() {
     call('repo.check', { path: folder }).then((r) => {
       if (!on) return
       const p = app.settings.repos[r.root]
-      setRepo(r); setCommand(r.setup.command); setCopy(r.setup.copy)
+      setRepo(r); setCommand(r.setup.command); setCopy(r.setup.copy); setCheck(r.check)
       if (!touched.current) setAgent(p?.agent ?? firstAgent(app.agents))
       setApprovals(p?.approvals ?? 'ask')
     }, (e: Error) => on && setProblem(e.message))
@@ -44,11 +45,12 @@ export function NewSession() {
   const out = chosen.filter((k) => !k.on).reduce((n, k) => n + (k.tokens ?? 0), 0), info = app.agents.find((a) => a.kind === agent)
   const recents = [...new Set([folder, ...app.settings.recents].filter(Boolean))]
   const noSandbox = agent === 'antigravity' || (agent === 'claude' && app.platform === 'win32')
+  const small = app.settings.savings.step && agent !== 'antigravity'
   const mustAllow = agent === 'antigravity' && !!repo?.brings[agent].what.length && !trust
   const start = async () => {
     if (!repo || !text.trim() || busy || mustAllow) return
     setBusy(true)
-    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
+    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, check: check.trim(), kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
     setBusy(false)
     if (r) { kept.text = ''; set({ view: { at: 'session', id: r.id }, tab: 'Subagents' }) }
   }
@@ -65,7 +67,7 @@ export function NewSession() {
     {info && !info.found && <div class="card need"><h3>Vain cannot find {PROGRAM[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
     {agent === 'claude' && info?.found && !info.hasKey && !info.envKey && <div class="card need"><h3>Claude needs an API key</h3><p>Anthropic does not let other apps use a Claude plan. Max, Ultra and Team plans include monthly API credits that can pay for a key.</p><div class="acts"><Button kind="go" onClick={() => set({ view: { at: 'settings' } })}>Add a key in Settings</Button></div></div>}
     {agent !== 'claude' && info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
-    {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}</p>}
+    {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}{small ? (check.trim() ? <> It starts small, and moves up to your model if <span class="mono">{check.trim()}</span> fails. Vain runs that command without asking.</> : ' Add a test command below to start small and save tokens.') : ''}</p>}
     {repo && repo.brings[agent].what.length > 0 && <section class="card need"><h3>This repository brings its own {AGENT[agent]} settings</h3><p>They can run programs without asking you. Allow them only if you trust the people who wrote them.</p>
       <div class="proof">{repo.brings[agent].what.map((b) => <div key={b.file}><span class="mono">{b.file}</span><span>{b.does}</span></div>)}</div>
       <label class="option"><input type="checkbox" checked={trust} onChange={() => setTrust(!trust)} /><span><b>Allow them</b> <span class="hint">{agent === 'claude' ? 'Otherwise the agent gets the written instructions in CLAUDE.md, and nothing else from these settings or the repository’s skills.' : agent === 'codex' ? 'Otherwise Codex starts without them.' : 'Antigravity cannot leave them out, so the session starts only when you allow them.'} Vain asks again when they change.</span></span></label></section>}
@@ -78,6 +80,7 @@ export function NewSession() {
         <label class="option"><input type="radio" name="ap" checked={approvals === 'ask' || noSandbox} onChange={() => setApprovals('ask')} /><span><b>Ask me first</b> <span class="hint">Edits inside its own copy go ahead. {agent === 'antigravity' ? 'Vain asks even about commands you always allow in Antigravity. What you forbid there stays forbidden.' : 'Your own agent rules still apply.'}</span></span></label>
         <label class="option"><input type="radio" name="ap" disabled={noSandbox} checked={approvals === 'sandbox' && !noSandbox} onChange={() => setApprovals('sandbox')} /><span><b>Run in {AGENT[agent]}'s sandbox</b> <span class="hint">{agent === 'antigravity' ? 'Antigravity’s sandbox cannot change files in vain’s copy, so vain does not offer it.' : noSandbox ? 'Claude Code has no sandbox on Windows.' : 'It asks only when the sandbox blocks something.'}</span></span></label></fieldset>
       <label class="field"><span>Setup command</span><input type="text" value={command} placeholder="None" onInput={(e) => setCommand(e.currentTarget.value)} /><span class="hint">Runs once in the new copy, before the agent starts.</span></label>
+      {small && <label class="field"><span>Test command</span><input type="text" value={check} placeholder="None" onInput={(e) => setCheck(e.currentTarget.value)} /><span class="hint">Vain runs it, without asking, when the agent says it is finished. It decides whether your own model has to go on. Without one, the session starts on your own model.</span></label>}
       {[...new Set([...repo.setup.copy, ...copy])].map((f) => <label class="option" key={f}><input type="checkbox" checked={copy.includes(f)} onChange={() => setCopy(copy.includes(f) ? copy.filter((x) => x !== f) : [...copy, f])} /><span>Copy <span class="mono">{f}</span> <span class="hint">Git ignores this file, so the copy would not have it.</span></span></label>)}
       <label class="field"><span>Model</span><input type="text" value={model} placeholder={`${AGENT[agent]}'s own default`} onInput={(e) => setModel(e.currentTarget.value)} /></label>
     </details>}

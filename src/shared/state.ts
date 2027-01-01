@@ -1,3 +1,4 @@
+import type { Level } from './models.ts'
 import type { AgentCode, Ask, Created, Edit, Item, KitItem, Stop, Usage, VainEvent } from './events.ts'
 
 export interface AgentState {
@@ -22,6 +23,7 @@ export interface SessionState extends Omit<Created, 'kit'> {
   agents: AgentState[]
   asks: Ask[]
   native?: string
+  level?: Level
   snapshot: { n: number; commit: string; files: number; plus: number; minus: number; skipped?: string[] }
   handoverAt: number
   committed?: string
@@ -33,7 +35,7 @@ export type Code = 'ask' | 'stuck' | 'failed' | 'work' | 'paused' | 'ready' | 's
 
 export const NO_USAGE: Usage = { context: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
 
-const NOW: Record<string, string> = { Ran: 'Running', Read: 'Reading', Edited: 'Editing', Wrote: 'Writing', Opened: 'Opening', 'Searched for': 'Searching for', 'Searched the web for': 'Searching the web for', 'Started subagent': 'Starting subagent', 'Loaded skill': 'Loading skill', 'Set up with': 'Setting up with' }
+const NOW: Record<string, string> = { Ran: 'Running', Read: 'Reading', Edited: 'Editing', Wrote: 'Writing', Opened: 'Opening', 'Searched for': 'Searching for', 'Searched the web for': 'Searching the web for', 'Started subagent': 'Starting subagent', 'Loaded skill': 'Loading skill', 'Set up with': 'Setting up with', 'Checked with': 'Checking with' }
 const doing = (i: { verb?: string; text: string }) => `${i.verb?.startsWith('Used ') ? `Using ${i.verb.slice(5)}` : (NOW[i.verb ?? ''] ?? i.verb)} ${i.text}`
 const live = (c: AgentCode) => c === 'work' || c === 'held' || c === 'paused'
 
@@ -59,7 +61,7 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
     case 'now': agent(e.agent, (a) => ({ ...a, now: e.now })); break
     case 'item': agent(e.agent, (a) => ({ ...a, items: [...a.items, { ...e.item, t: e.t }], now: e.item.kind === 'tool' ? doing(e.item) : a.now })); break
     case 'itemDone': agent(e.agent, (a) => ({ ...a, items: a.items.map((i) => (i.id === e.id ? { ...i, end: e.t, ...e.patch } : i)) })); break
-    case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window, cost: e.usage.cost ?? a.usage.cost, exact: e.usage.exact ?? a.usage.exact } })); break
+    case 'usage': agent(e.agent, (a) => ({ ...a, usage: { ...e.usage, window: e.usage.window ?? a.usage.window, cost: e.usage.cost ?? a.usage.cost, by: e.usage.by ?? a.usage.by, exactBy: e.usage.exactBy ?? a.usage.exactBy, since: e.usage.since ?? a.usage.since, own: e.usage.own ?? a.usage.own } })); break
     case 'snapshot': next.snapshot = { n: e.n, commit: e.commit, files: e.files, plus: e.plus, minus: e.minus, skipped: e.skipped }; if (e.n !== s.snapshot.n) next.committed = undefined; break
     case 'ask': next.asks = [...s.asks.filter((a) => a.id !== e.ask.id), e.ask]; break
     case 'askNote': next.asks = s.asks.map((a) => (a.id === e.id ? { ...a, note: e.note } : a)); break
@@ -69,6 +71,7 @@ export function reduce(s: SessionState | undefined, e: VainEvent): SessionState 
       break
     case 'cleared': agent(e.agent, (a) => ({ ...a, stop: undefined, code: 'work', to: undefined, now: e.how })); break
     case 'native': next.native = e.id; break
+    case 'level': next.level = e.level; break
     case 'approvals': next.approvals = e.approvals; break
     case 'kit': next.kit = e.kit; break
     case 'handover': next.handoverAt = e.at; next.native = undefined; break

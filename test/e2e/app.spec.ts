@@ -141,3 +141,12 @@ test('keyboard, narrow windows and speed with ten running sessions', async () =>
   const lane = p.getByRole('group', { name: 'Steps of Main agent' }).getByRole('button'); await lane.last().focus(); await p.keyboard.press('ArrowLeft'); await expect(lane.nth(-2)).toBeFocused(); await p.keyboard.press('Enter'); await expect(p.locator('.step.open')).toHaveCount(1)
   for (const [a, b] of [[1000, 700], [640, 800], [420, 700]] as const) { await size(a, b); await p.waitForTimeout(300); expect(await sideways(p)).toBeLessThanOrEqual(0) }
 })
+test('a session that starts small and moves up when the tests fail', async () => {
+  r = await rig('small', (b) => { const t = JSON.stringify(b.messages), up = t.includes('it failed'), word = up ? 'right' : 'wrong'; return t.includes(`echo ${word}`) ? { text: up ? 'The total is right now.' : 'The total is fixed.' } : { tools: [sh(`echo ${word} > total.txt`)] } },
+    (w) => { fs.writeFileSync(path.join(w.repo, 'package.json'), JSON.stringify({ scripts: { test: `node -e "process.exit(require('fs').readFileSync('total.txt', 'utf8').includes('right') ? 0 : 1)"` } })); w.git('add', '-A'); w.git('commit', '-qm', 'tests') }); await size(1440, 900); const p = r.page
+  await p.getByRole('button', { name: 'Settings' }).click(); await p.getByRole('switch', { name: /^Start small/ }).click(); await expect(p.getByLabel(/^Start Codex on/)).toBeVisible(); await both(p); await shot('12-start-small-settings')
+  await p.getByRole('button', { name: 'New session' }).first().click(); await expect(p.getByText(/moves up to your model if npm test fails/)).toBeVisible(); await clean(p)
+  await begin('Fix the total'); await p.getByRole('button', { name: 'Allow once' }).click(); await expect(p.getByText(/moved up from/)).toBeVisible({ timeout: 20_000 }); await p.getByRole('button', { name: 'Allow once' }).click()
+  await expect(p.getByText('The total is right now.')).toBeVisible({ timeout: 20_000 }); await expect(p.locator('header').getByRole('status')).toHaveText('Ready to review', { timeout: 20_000 })
+  await tab('Context'); await expect(p.getByText(/^Moved up from/)).toBeVisible(); await both(p); await shot('13-moved-up'); expect(r.errors).toEqual([])
+})

@@ -1,3 +1,4 @@
+import { Fragment } from 'preact'
 import { AgentTag } from './icons.tsx'
 import { useState } from 'preact/hooks'
 import type { AgentKind } from '../shared/events.ts'
@@ -10,6 +11,7 @@ import { AGENT, app, attempt, bridge, call, saveSettings, toast } from './store.
 declare const __BENCH__: Record<string, { passed: number; before: number; of: number; fewer: number }>
 const measured = (k: string) => { const r = __BENCH__[k]; return k === 'handover' ? 'Only a suggestion' : k === 'loop' && !r ? 'Asks you first' : r ? `${r.fewer}% fewer tokens, ${r.passed} of ${r.of} tasks passed (${r.before} without)` : 'Experimental' }
 const SAVING: [keyof Savings, string, string][] = [
+  ['step', 'Start small, move up when tests fail', 'Starts on a cheaper setting. Vain runs the test command of the folder, and if it fails, your own model goes on. Folders without a test command are not affected.'],
   ['pick', 'Choose tools for each task', 'Leaves out skills and tool servers the task does not mention.'],
   ['trim', 'Trim long command output', 'Keeps the start, the end and every error. The complete output stays available.'],
   ['loop', 'Hold agents that go in circles', 'Stops an agent before it repeats the same failure, and asks you.'],
@@ -21,8 +23,9 @@ export function Settings() {
     <h2 class="big">Settings</h2>
     {app.agents.map((a) => <Agent key={a.kind} a={a} s={s} put={put} />)}
     <div class="acts"><Button kind="line" onClick={() => void attempt(async () => { await call('agents.refresh', {}); toast('Looked again.') })}>Look for the programs again</Button></div>
-    <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'In our first 16 longer test sessions these saved very little, so vain promises no number and leaves the experimental ones off.'} Changes apply when an agent starts next.</p>
-      {SAVING.map(([k, n, note]) => <Switch key={k} on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />)}</section>
+    <section><h3>Saving tokens</h3><p class="hint">{Object.keys(__BENCH__).length ? 'Measured on 30 small coding tasks, three times each.' : 'Starting Claude on Sonnet instead of Opus cost 35% less in twelve harder test sessions. Starting Codex on GPT-6.1 Terra instead of Astra used roughly 66% less of a ChatGPT plan in four. All passed. That is too little proof to switch it on for everyone. Choosing tools and trimming saved very little.'} Changes apply when an agent starts next.</p>
+      {SAVING.map(([k, n, note]) => <Fragment key={k}><Switch on={s.savings[k]} name={n} note={note} extra={measured(k)} flip={() => put({ savings: { ...s.savings, [k]: !s.savings[k] } })} />{k === 'step' && s.savings.step && <Switch on={s.look} name="Let your own model look once before it finishes" note="When your tests pass, your model reads only the request and the changes. What it finds goes back to the cheaper one to check and fix." extra="Found 12 of 12 planted mistakes" flip={() => put({ look: !s.look })} />}</Fragment>)}
+      {s.savings.step && (['claude', 'codex'] as const).map((k) => <label class="field" key={k}><span>Start {AGENT[k]} on</span><input type="text" value={s.starts[k] ?? ''} placeholder={k === 'claude' ? 'Sonnet at medium effort, when your model is Opus or Fable' : 'gpt-6.1-terra, when your model is GPT Astra'} onChange={(e) => put({ starts: { ...s.starts, [k]: e.currentTarget.value } })} /><span class="hint">A model, an effort, or both, such as {k === 'claude' ? 'sonnet medium' : 'gpt-6.1-terra high'}.{k === 'codex' ? ' GPT-6.2 Sol costs less with an API key, but saves almost nothing on a ChatGPT plan.' : ''}</span></label>)}</section>
     <section><h3>Limits</h3>
       <Num label="Hold after this many identical failures" value={s.loopCount} min={2} max={20} set={(loopCount) => put({ loopCount })} />
       <Num label="Hold after this many cost-weighted tokens without progress" value={s.budget} min={20_000} max={10_000_000} step={10_000} set={(budget) => put({ budget })} />

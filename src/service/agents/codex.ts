@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Question } from '../../shared/events.ts'
+import { add, smaller, type Level } from '../../shared/models.ts'
 import { estimate, oneLine, plain, reveal } from '../../shared/format.ts'
 import { beforeDiff, git, hashFile } from '../git.ts'
 import { inside, own } from '../paths.ts'
@@ -32,9 +33,14 @@ export function inCopy(file: string, root: string, dir: string): string {
 }
 
 export function startCodex(o: RunOptions, host: Host): Run {
-  let main = '', stopping = false, ended = false
+  let main = '', stopping = false, ended = false, level = o.step?.level, model = o.model ?? ''
+  const by = new Map(Object.entries(o.used).map(([a, u]) => [a, { ...u.by }]))
+  /** What the main agent runs on from its next turn. Codex keeps the last choice, so both sides are always named. */
+  const now = (l: Level) => (l.up ? l.full : { ...l.full, ...l.small })
   const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
   const refused = new Set<string>()
+  /** What each subagent runs on, where Codex says so. It may differ from the main agent's model. */
+  const models = new Map<string, string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
   const agentOf = (thread: string) => (thread === main ? 'main' : thread)
   const threadOf = (agent: string) => (agent === 'main' ? main : agent)
@@ -49,6 +55,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const finish = (e: { code?: number | null; signal?: string | null; stderr: string; reported?: { kind?: string; message: string; status?: number } }) => { if (ended || stopping) return; ended = true; host.ended(e) }
 
   const config: Record<string, unknown> = {
+    ...(o.bare ? { web_search: 'disabled', project_doc_max_bytes: 0, 'skills.include_instructions': false, include_permissions_instructions: false, include_apps_instructions: false, include_collaboration_mode_instructions: false, include_environment_context: false, ...Object.fromEntries(['multi_agent', 'multi_agent_v2', 'apps', 'goals', 'image_generation', 'shell_tool', 'code_mode_host'].map((f) => [`features.${f}`, false])) } : {}),
     ...(limit ? { tool_output_token_limit: limit } : {}),
     ...Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && !k.on).map((k) => { const from = /^mcp:(.+@.+)\/[^/]*$/.exec(k.id)?.[1]; return [`${from ? `plugins.${key(from)}.` : ''}mcp_servers.${key(k.name)}.enabled`, false] })),
     'skills.config': o.kit.filter((k) => k.kind === 'skill' && !k.on && o.servers[k.id]).flatMap((k) => { const at = String(o.servers[k.id]); return [...new Set([at, inCopy(at, o.root, o.dir)])].map((path) => ({ path, enabled: false })) }),
@@ -56,9 +63,15 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
   const ready = (async () => {
     await rpc.hello()
-    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(o.model ? { model: o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}) }
+    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
-    main = r.thread.id
+    main = r.thread.id; model = r.model ?? model
+    if (o.step && !level) {
+      const small = o.step.start ?? smaller('codex', model)
+      // Not every plan has every model.
+      const offered = small?.model ? await rpc.call('model/list', { limit: 200 }).then((x) => x.data.some((m: any) => m.model === small.model || m.id === small.model), () => false) : true
+      if (small && offered) { level = { small, full: { model, ...(r.reasoningEffort ? { effort: r.reasoningEffort } : {}) }, up: false }; host.level(level) }
+    }
     host.native(main)
   })()
   ready.catch((e: Error) => setTimeout(() => finish({ stderr: rpc.stderr, reported: { message: e.message } }), 300))
@@ -69,7 +82,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
     host.state(agent, 'work', 'Thinking')
     const id = threadOf(agent), t = turns.get(id)
     if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); steered.set(agent, [...(steered.get(agent) ?? []), words]); return } catch { /* the turn just ended, so start a new one */ } }
-    const r = await rpc.call('turn/start', { threadId: id, input: text(words) })
+    const r = await rpc.call('turn/start', { threadId: id, input: text(words), ...(agent === 'main' && level ? now(level) : {}) })
+    if (agent === 'main' && level) model = now(level).model ?? model
     turns.set(id, r.turn.id)
     if (agent === 'main') host.received(words)
   }
@@ -92,12 +106,12 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
 
   function note(m: string, p: any) {
-    if (m === 'thread/started') { const t = p.thread; if (main && t.id !== main && t.parentThreadId) known(t.id, t.agentNickname ?? t.name ?? undefined); return }
+    if (m === 'thread/started') { const t = p.thread; if (main && t.id !== main && t.parentThreadId) { if (t.model) models.set(t.id, t.model); known(t.id, t.agentNickname ?? t.name ?? undefined) } return }
     if (m === 'account/rateLimits/updated') { limits(p.rateLimits, host); return }
     if (!p?.threadId || !main) return
     const agent = agentOf(p.threadId)
     if (agent !== 'main') known(agent)
-    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } }
+    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
@@ -107,11 +121,14 @@ export function startCodex(o: RunOptions, host: Host): Run {
       host.item(agent, { id: i.id, kind: 'tool', ...d })
     } else if (m === 'item/completed') void completed(agent, p)
     else if (m === 'thread/tokenUsage/updated') {
-      const last = p.tokenUsage.last, t = p.tokenUsage.total, was = totals.get(agent)
+      const last = p.tokenUsage.last, t = p.tokenUsage.total
       const cut = (u: any) => ({ input: Math.max(0, u.inputTokens - u.cachedInputTokens - (u.cacheWriteInputTokens ?? 0)), cacheWrite: u.cacheWriteInputTokens ?? 0, cacheRead: u.cachedInputTokens, output: u.outputTokens })
-      const now = cut(t), old = was ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
-      totals.set(agent, now)
-      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...now }, was || !o.resume ? { input: now.input - old.input, cacheWrite: now.cacheWrite - old.cacheWrite, cacheRead: now.cacheRead - old.cacheRead, output: now.output - old.output } : cut(last))
+      // A resumed conversation goes on from its old total, and Codex may report that total again before anything new.
+      const all = cut(t), u = o.resume ? o.used[agent] : undefined, was = totals.get(agent) ?? (u && all.output >= u.output ? u : undefined), old = was ?? { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
+      totals.set(agent, all)
+      const delta = was || !o.resume ? { input: all.input - old.input, cacheWrite: all.cacheWrite - old.cacheWrite, cacheRead: all.cacheRead - old.cacheRead, output: all.output - old.output } : cut(last)
+      const ran = models.get(agent) ?? model, mine = { ...by.get(agent) }; mine[ran] = add(mine[ran], delta); by.set(agent, mine)
+      host.usage(agent, { context: last.inputTokens, window: p.tokenUsage.modelContextWindow ?? undefined, ...all, by: mine }, delta, ran)
     } else if (m === 'error' && p.willRetry) host.now(agent, `Waiting to try again. ${oneLine(p.error.message, 120)}`)
     else if (m === 'turn/completed') {
       turns.delete(p.threadId)
@@ -138,7 +155,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
     steps.delete(i.id); before.delete(i.id)
     if (i.type === 'agentMessage') { if (i.text.trim()) host.item(agent, { id: i.id, kind: 'say', text: plain(i.text), cat: 'chat', sent: estimate(i.text), end: Date.now() }); return }
     if (i.type === 'contextCompaction') { host.item(agent, { id: i.id, kind: 'note', text: 'Codex summarized the conversation to make room', cat: 'chat', end: Date.now() }); return }
-    if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60))
+    if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) { if (i.model) models.set(t, i.model); if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60)) }
+    if (i.agentThreadId && i.model) models.set(i.agentThreadId, i.model)
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
     if (i.status === 'declined') { host.itemDone(agent, i.id, refused.delete(i.id) ? { ok: false, refused: true } : { ok: false, unrun: true, res: 'Stopped before it ran' }); return }

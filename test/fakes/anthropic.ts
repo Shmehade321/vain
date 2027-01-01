@@ -15,8 +15,8 @@ export function anthropic(script: Script): Promise<Fake> {
       if (!q.url!.includes('/messages')) return json({})
       if (q.url!.includes('count_tokens')) return json({ input_tokens: 10 })
       const body = JSON.parse(b)
-      // Requests without tools are Claude Code's own small helpers, such as naming a conversation.
-      const a: Reply = body.tools?.length ? (fake.reqs.push(body), await fake.script(body, n++)) : { text: 'ok' }
+      // Requests without tools are Claude Code's own small helpers, such as naming a conversation, or vain's second look.
+      const a: Reply = body.tools?.length || b.includes('Another agent says') ? (fake.reqs.push(body), await fake.script(body, n++)) : { text: 'ok' }
       if (a.wait) await new Promise((k) => setTimeout(k, a.wait))
       if (a.drop) return q.socket.destroy()
       if (a.status) return json({ type: 'error', error: { type: a.error ?? 'error', message: a.text ?? 'Refused' } }, a.status)

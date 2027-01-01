@@ -8,7 +8,7 @@ import { checkRepo, useEnv } from './git.ts'
 import { Manager } from './manager.ts'
 import { dataDir, privateDir } from './paths.ts'
 import { type Handlers, Server } from './server.ts'
-import { suggest } from './setup.ts'
+import { suggest, suggestCheck } from './setup.ts'
 import { Store } from './store.ts'
 
 const VERSION = process.env.VAIN_VERSION ?? 'dev'
@@ -48,7 +48,7 @@ async function main() {
   const stop = async () => { server.close(); await m.close(); out.end(() => process.exit(0)); setTimeout(() => process.exit(0), 2_000).unref() }
   const handlers: Handlers = {
     state: () => ({ sessions: m.list().map((s) => ({ ...s, agents: s.agents.map((a) => ({ ...a, items: a.items.map(({ detail: _, ...i }) => i) })) })), procs: m.procs(), settings: m.settings, agents: m.agents, limits: m.limits, version: VERSION, platform: process.platform }),
-    'repo.check': async ({ path: p }) => { const r = await checkRepo(p), s = await suggest(r.root), was = m.settings.repos[r.root]?.setup; return { root: r.root, name: path.basename(r.root), branch: r.branch, dirty: r.dirty, setup: was ?? s.setup, ignored: s.ignored, brings: m.brings(r.root) } },
+    'repo.check': async ({ path: p }) => { const r = await checkRepo(p), s = await suggest(r.root), prefs = m.settings.repos[r.root], was = prefs?.setup; return { root: r.root, name: path.basename(r.root), branch: r.branch, dirty: r.dirty, setup: was ?? s.setup, check: prefs?.check ?? suggestCheck(r.root), ignored: s.ignored, brings: m.brings(r.root) } },
     catalog: async ({ repo, agent }) => { await looked; return (await m.catalog(repo, agent)).kit },
     'session.create': async (p) => { await looked; return m.create(p) },
     'session.send': async (p) => { await looked; return m.send(p.id, p.agent, p.text) },
@@ -57,6 +57,7 @@ async function main() {
     'session.archive': async (p) => { await m.archive(p.id, p.force); return null },
     'session.changes': (p) => m.changes(p.id),
     'session.kit': (p) => (m.setKit(p.id, p.item, p.on), null),
+    'session.up': async (p) => { await looked; await m.up(p.id); return null },
     'session.handover': (p) => m.handover(p.id), 'session.fresh': async (p) => { await looked; await m.fresh(p.id, p.text); return null },
     'agent.stop': async (p) => { await m.stopAgent(p.id, p.agent); return null },
     'agent.resolve': async (p) => { await looked; return m.resolve(p.id, p.agent, p.action, p.text) },

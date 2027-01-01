@@ -16,6 +16,7 @@
     "icon": "node scripts/icon.mjs",
     "trimmer": "node scripts/trimmer.mjs",
     "bench": "node --import tsx bench/run.ts",
+    "bench:look": "node --import tsx bench/look.ts",
     "release:check": "node scripts/release-check.mjs",
     "package": "pnpm release:check && pnpm build && electron-builder"
   },
