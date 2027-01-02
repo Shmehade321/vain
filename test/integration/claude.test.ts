@@ -154,6 +154,36 @@ describe('real Claude Code', () => {
     expect(files.length).toBeGreaterThan(2); expect(files.filter((f) => fs.readFileSync(f).includes(key))).toEqual([])
   })
 
+  const auto = async (to: string[], model?: string) => {
+    const id = await begin((b) => (to[results(b)] ? { tools: [to[results(b)]!.startsWith('/') ? { name: 'Write', input: { file_path: path.join(s(id).dir, to[results(b)]!), content: 'x' } } : sh(to[results(b)]!)] } : { text: 'end' }), { approvals: 'auto', model })
+    return id
+  }
+  it('safe auto works without questions in the folder, and asks when its check gives no answer', async () => {
+    // The stand-in never sends a verdict, so this is also what happens behind a proxy that drops it.
+    const id = await auto(['touch made', 'git push --force origin HEAD'])
+    const ask = await until(() => s(id).asks[0], 'the question'); expect(ask).toMatchObject({ kind: 'command', body: 'git push --force origin HEAD', canAlways: false }); expect(ask.reason).toContain('safety check did not run')
+    expect(fs.existsSync(path.join(s(id).dir, 'made'))).toBe(true); m.answer(id, ask.id, 'deny'); await finished(id); expect(s(id).approvals).toBe('auto')
+    expect(api.reqs[0].safeguards?.[0]?.classifier_context?.permission_mode).toBe('auto')
+  })
+
+  it('safe auto leaves files that programs obey to the person, with a single question', async () => {
+    const id = await auto(['/.vscode/tasks.json', '/new.js'])
+    const ask = await until(() => s(id).asks[0], 'the question'); expect(ask).toMatchObject({ kind: 'tool', title: 'Change settings that programs obey?', body: '.vscode/tasks.json' }); expect(fs.existsSync(path.join(s(id).dir, '.vscode'))).toBe(false)
+    m.answer(id, ask.id, 'allow'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, '.vscode/tasks.json'))).toBe(true); expect(fs.existsSync(path.join(s(id).dir, 'new.js'))).toBe(true)
+  })
+
+  it('goes back to asking, and says so, when the model has no safety check', async () => {
+    const id = await auto(['touch made'], 'claude-haiku-4-5'); const ask = await until(() => s(id).asks[0], 'the question'); expect(ask.body).toBe('touch made')
+    expect(s(id).approvals).toBe('ask'); expect(main(id).items.find((i) => i.kind === 'note')!.text).toContain('does not offer its safety check'); m.answer(id, ask.id, 'deny'); await finished(id)
+  })
+
+  it('switches between asking and safe auto while it works', async () => {
+    const id = await begin((b) => (['touch one', 'touch two', 'touch three'][results(b)] ? { tools: [sh(['touch one', 'touch two', 'touch three'][results(b)]!)], wait: results(b) ? 600 : 0 } : { text: 'end' }))
+    const ask = await until(() => s(id).asks[0], 'the question'); m.setApprovals(id, 'auto'); m.answer(id, ask.id, 'allow')
+    await until(() => fs.existsSync(path.join(s(id).dir, 'two')), 'the step without a question'); m.setApprovals(id, 'ask')
+    const last = await until(() => s(id).asks[0], 'the next question: ' + JSON.stringify(main(id).items.map((i) => [i.text, i.ok, i.blocked])), 3000); expect(last.body).toBe('touch three'); m.answer(id, last.id, 'deny'); await finished(id)
+  })
+
   it('says so when the sandbox is not available, and can ask instead', async () => {
     const id = await begin(() => ({ text: 'ok' }), { approvals: 'sandbox' })
     await until(() => main(id).stop || sessionCode(s(id)) === 'ready', 'an end')

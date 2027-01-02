@@ -8,13 +8,14 @@ export const AGENTS = ['claude', 'codex', 'antigravity'] as const
 export type AgentKind = (typeof AGENTS)[number]
 /** The names people know the programs by. */
 export const AGENT_NAME: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
-export type Approvals = 'ask' | 'sandbox'
+/** `auto`: the agent's own safety check decides about each risky step, and the person is asked when it cannot. */
+export type Approvals = 'ask' | 'sandbox' | 'auto'
 export type Cat = 'files' | 'out' | 'chat'
 export type AgentCode = 'work' | 'held' | 'paused' | 'done' | 'stopped' | 'failed'
 
 export type Cause =
   | 'exited' | 'memory' | 'killed' | 'signedout' | 'limit' | 'network' | 'start' | 'setup'
-  | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unasked' | 'unknown'
+  | 'loop' | 'outside' | 'budget' | 'restarted' | 'held-lost' | 'unasked' | 'blocked' | 'unknown'
 
 export type StopAction = 'continue' | 'redirect' | 'undo' | 'resume' | 'signin' | 'settings' | 'ask-first' | 'retry-setup' | 'skip-setup'
 
@@ -58,6 +59,8 @@ export interface Item {
   ok?: boolean
   /** The person said no, so it never happened. */
   refused?: boolean
+  /** The agent's own safety check said no, so it never happened. */
+  blocked?: boolean
   /** It ended before it ran, such as by a pause at the question. */
   unrun?: boolean
   res?: string

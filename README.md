@@ -58,6 +58,7 @@ macOS and Windows are the targets. Linux is used for development.
 ## Limits worth knowing
 
 - By default an agent asks before commands. Claude Code and Codex run some commands that only read without asking, and your own rules for them can allow more. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
+- *Safe auto* stops most questions. The agent's own safety check, made by Anthropic or OpenAI, looks at risky steps and blocks the dangerous ones. It uses some extra tokens and can miss things, so do not use it where a mistake cannot be undone. It is not available for Antigravity.
 - Undo restores files the agent changed with its edit tools. It does not undo what its commands did or what you have committed, and it leaves a file alone if something else changed it since.
 - Claude Code does not let vain trim the output of a command that failed. For Codex, vain sets Codex's own output limit.
 - Antigravity gives other apps less control. It always loads the skills and tool servers you gave it, its long output is not trimmed by vain, and its sandbox cannot be used. Refusing a step ends its turn. A subagent can be held only at its next step that needs a yes, and Stop on one subagent refuses its steps and asks the main agent to end it. A subagent waits only 60 seconds for your answer and then goes on without the step; if you allow it later, vain asks for it again. The tokens its subagents use are not reported.

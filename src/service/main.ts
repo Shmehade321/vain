@@ -57,6 +57,7 @@ async function main() {
     'session.archive': async (p) => { await m.archive(p.id, p.force); return null },
     'session.changes': (p) => m.changes(p.id),
     'session.kit': (p) => (m.setKit(p.id, p.item, p.on), null),
+    'session.approvals': (p) => (m.setApprovals(p.id, p.approvals), null),
     'session.up': async (p) => { await looked; await m.up(p.id); return null },
     'session.handover': (p) => m.handover(p.id), 'session.fresh': async (p) => { await looked; await m.fresh(p.id, p.text); return null },
     'agent.stop': async (p) => { await m.stopAgent(p.id, p.agent); return null },

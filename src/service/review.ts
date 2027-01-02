@@ -29,7 +29,7 @@ export function look(start: (o: RunOptions, host: Host) => Run, o: RunOptions, w
   let last = '', done = (_: string | undefined) => {}
   const answer = new Promise<string | undefined>((r) => { done = r }), no = 'Do not use tools. Answer from the message alone.'
   const host: Host = {
-    agent() {}, now() {}, itemDone() {}, level() {}, native() {}, received() {}, edited() {}, askNote() {}, unask() {}, bg() {}, limits() {}, costs() {}, lostHold() {},
+    agent() {}, now() {}, itemDone() {}, level() {}, native() {}, received() {}, edited() {}, askNote() {}, unask() {}, bg() {}, limits() {}, costs() {}, lostHold() {}, approvals() {},
     state(agent, code) { if (agent === 'main' && code !== 'work') done(code === 'done' && last ? last : undefined) },
     item(agent, i) { if (agent === 'main' && i.kind === 'say') last = plain(i.text) },
     usage(agent, u) { if (agent === 'main') on.usage(u) },

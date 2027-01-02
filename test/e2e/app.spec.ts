@@ -52,6 +52,15 @@ test('questions, approvals and plans', async () => {
   await expect(p.getByText('I will vendor it instead')).toBeVisible(); expect(JSON.stringify(r.api.reqs.at(-1).messages)).toContain('Vendor the client instead')
 })
 
+test('safe auto, chosen at the start and switched off in the session', async () => {
+  const steps: Reply[] = [{ tools: [sh('touch made')] }, { text: 'Made it.' }, { tools: [sh('touch ../outside')] }]
+  r = await rig('auto', (b) => steps[results(b) + Number(JSON.stringify(b.messages).includes('Now the other'))] ?? { text: 'ok' }); await size(1440, 900); const p = r.page
+  await p.getByLabel('Task', { exact: true }).fill('Make a file'); await p.getByText('Commands, setup and model').click(); await p.getByRole('radio', { name: /Safe auto/ }).check(); await both(p); await shot('17-safe-auto-new')
+  await p.getByRole('button', { name: 'Start session' }).click(); await expect(p.getByText('Made it.')).toBeVisible({ timeout: 30_000 }); expect(fs.existsSync(path.join(newest(r.w), 'made'))).toBe(true)
+  const shield = p.getByRole('button', { name: 'Safe auto' }); await expect(shield).toHaveAttribute('aria-pressed', 'true'); await both(p); await shot('18-safe-auto-session'); await shield.click()
+  await expect(p.getByRole('button', { name: 'Ask every time' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
+})
+
 test('an Antigravity session, with settings of the repository', async () => {
   const has = (b: any, t: string) => JSON.stringify(b.contents).includes(t), at = (f: string) => path.join(newest(r.w), f)
   const api = await gemini((b) => (has(b, 'List every use') && !has(b, 'Move the cart')
