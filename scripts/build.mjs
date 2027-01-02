@@ -21,5 +21,5 @@ fs.copyFileSync('src/ui/index.html', 'dist/ui/index.html')
 for (const [from, to] of [['icons/256x256.png', 'icon.png'], ['icon-mac.png', 'icon-mac.png']]) fs.copyFileSync(path.join('assets', from), path.join('dist/app', to))
 if (fs.existsSync('trimmer/bin')) for (const f of fs.readdirSync('trimmer/bin')) fs.copyFileSync(path.join('trimmer/bin', f), path.join('dist/service', f))
 // The licences of what is bundled travel with the app.
-const packages = ['preact', '@fontsource-variable/geist-mono', '@fontsource-variable/instrument-sans']
+const packages = ['preact', '@fontsource-variable/geist-mono', '@fontsource-variable/geist']
 fs.writeFileSync('dist/THIRD_PARTY.txt', packages.map((p) => { const dir = path.join('node_modules', p), f = fs.readdirSync(dir).find((x) => /^licen[cs]e/i.test(x)); if (!f) throw new Error(`${p} has no licence file`); return `${p}\n\n${fs.readFileSync(path.join(dir, f), 'utf8').trim()}\n` }).join(`\n${'-'.repeat(80)}\n\n`) + `\n${'-'.repeat(80)}\n\nThe Codex icon belongs to OpenAI. It names their product and is not covered by vain's license. Vain is not made, sponsored or endorsed by OpenAI, Anthropic or Google.\n`)

@@ -106,7 +106,7 @@ export function statusLine(s: SessionState): string {
   if ((c === 'stuck' || c === 'failed') && held) return held.id === 'main' ? held.stop!.head : `${held.name}: ${lower(held.stop!.head)}`
   if (c === 'paused') return 'Paused by you'
   if (c === 'stopped') return 'Stopped by you'
-  if (c === 'ready') return s.committed ? 'Committed' : s.snapshot.files ? `${s.snapshot.files} ${s.snapshot.files === 1 ? 'file' : 'files'} changed` : 'Finished, no files changed'
+  if (c === 'ready') return s.committed ? 'Committed' : s.snapshot.files ? `${s.snapshot.files} ${s.snapshot.files === 1 ? 'file' : 'files'} changed` : 'Finished, no changes to review'
   const busy = s.agents.filter((a) => a.code === 'work')
   return busy.at(-1)!.now
 }

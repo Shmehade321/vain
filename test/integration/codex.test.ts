@@ -122,6 +122,7 @@ describe('real Codex', () => {
       return outs(b) ? { tools: [run('sleep 0.3; echo tock')] } : { tools: [{ name: spawn?.name ?? 'spawn_agent', input: { message: 'SUBTASK tick', agent_type: 'default' }, namespace: 'multi_agent_v1' }] }
     }); const stop = approve(id)
     const sub = await until(() => s(id).agents[1], 'the subagent'); await until(() => s(id).agents[1]!.items.length > 1, 'its steps'); expect(sub.name).not.toBe('')
+    expect(main(id).items.find((i) => i.verb === 'Started subagent')!.agents).toEqual([sub.id])
     m.pause(id); await new Promise((r) => setTimeout(r, 1200)); const n = api.reqs.length; await new Promise((r) => setTimeout(r, 1200)); expect(api.reqs.length).toBe(n); expect(sessionCode(s(id))).toBe('paused')
     m.unpause(id); await until(() => api.reqs.length > n + 3, 'more steps'); await m.stopAgent(id, s(id).agents[1]!.id); expect(s(id).agents[1]!.code).toBe('stopped')
     api.script = () => ({ text: 'end' }); await finished(id); stop()

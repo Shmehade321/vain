@@ -1,13 +1,13 @@
-import { AgentTag } from './icons.tsx'
+import { Icon } from './icons.tsx'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { AgentKind, Ask, StopAction } from '../shared/events.ts'
 import { plural, tokens } from '../shared/format.ts'
 import { rungName } from '../shared/models.ts'
-import type { AgentState, SessionState } from '../shared/state.ts'
+import { type AgentState, sessionCode, type SessionState } from '../shared/state.ts'
 import { Button, Markdown } from './bits.tsx'
 import { AGENT, app, attempt, call, drafts, set, toast } from './store.ts'
 
-const LABEL: Record<StopAction, string> = { continue: 'Let it continue', redirect: 'Redirect', undo: 'Undo its edits', resume: 'Resume', signin: 'Sign in', settings: 'Open Settings', 'ask-first': 'Ask me before commands instead', 'retry-setup': 'Try the setup again', 'skip-setup': 'Start without the setup' }
+const LABEL: Record<StopAction, string> = { continue: 'Let it continue', redirect: 'Give it a hint', undo: 'Undo its edits', resume: 'Resume', signin: 'Sign in', settings: 'Open Settings', 'ask-first': 'Ask me before commands instead', 'retry-setup': 'Try the setup again', 'skip-setup': 'Start without the setup' }
 
 function AskCard({ s, ask, more }: { s: SessionState; ask: Ask; more: number }) {
   const [chosen, choose] = useState<Record<string, string[]>>({}), [other, setOther] = useState<Record<string, string>>({}), [note, setNote] = useState(''), [ready, setReady] = useState(false)
@@ -40,7 +40,7 @@ function AskCard({ s, ask, more }: { s: SessionState; ask: Ask; more: number }) 
 }
 
 function StopCard({ s, a, redirect }: { s: SessionState; a: AgentState; redirect: (draft: string) => void }) {
-  const stop = a.stop!, [busy, setBusy] = useState(false)
+  const stop = a.stop!, [busy, setBusy] = useState(false), [proof, setProof] = useState(a.code === 'failed')
   const act = async (x: StopAction) => {
     if (x === 'redirect') return redirect(stop.draft ?? '')
     if (x === 'settings') return set({ view: { at: 'settings' } })
@@ -52,8 +52,8 @@ function StopCard({ s, a, redirect }: { s: SessionState; a: AgentState; redirect
   }
   return <section class={`card ${a.code === 'failed' ? 'bad' : 'need'}`} aria-label="Needs you">
     <h3>{a.id === 'main' ? stop.head : `${a.name}: ${stop.head[0]!.toLowerCase()}${stop.head.slice(1)}`}</h3><p>{stop.text}</p>
-    {stop.proof.length > 0 && <div class="proof">{stop.proof.map((p, i) => <div key={i}><span>{p.a}</span><span>{p.b}</span></div>)}</div>}
-    <div class="acts">{stop.actions.map((x, i) => <Button key={x} kind={i ? 'line' : 'go'} disabled={busy} onClick={() => void act(x)}>{x === 'undo' ? `Undo its ${plural(a.edits.length, 'edit')}` : LABEL[x]}</Button>)}</div>
+    {proof && stop.proof.length > 0 && <div class="proof">{stop.proof.map((p, i) => <div key={i}><span>{p.a}</span><span>{p.b}</span></div>)}</div>}
+    <div class="acts">{stop.actions.map((x, i) => <Button key={x} kind={i ? 'line' : 'go'} disabled={busy} onClick={() => void act(x)}>{x === 'undo' ? `Undo its ${plural(a.edits.length, 'edit')}` : LABEL[x]}</Button>)}{stop.proof.length > 0 && <><span class="grow" /><Button class="fold" aria-expanded={proof} onClick={() => setProof(!proof)}>What happened<Icon n="fold" size={12} /></Button></>}</div>
   </section>
 }
 export async function signIn(agent: AgentKind) {
@@ -76,18 +76,20 @@ export function Dock({ s, a, openAgent }: { s: SessionState; a: AgentState; open
     setBusy(false)
     if (r) { type(''); if (r.how === 'main') toast('Sent through the main agent.'); if (r.how === 'paused') toast('Everything is paused. The agent gets your message when you continue.') }
   }
+  const ready = sessionCode(s) === 'ready' && s.snapshot.files > 0 && !s.committed && app.side !== 'changes'
   const on = s.kit.filter((k) => k.on).length
   const pct = s.agents[0]!.usage.window ? Math.round((s.agents[0]!.usage.context / s.agents[0]!.usage.window) * 100) : 0
   return <div class="dock">
     {ask ? <AskCard key={ask.id} s={s} ask={ask} more={s.asks.length - 1} /> : stop && <StopCard s={s} a={stop} redirect={(d) => { if (stop.id !== a.id) { drafts.set(`${s.id} ${stop.id}`, d); openAgent(stop.id) } else type(d); setTimeout(() => { const el = document.querySelector<HTMLTextAreaElement>('#reply'); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length) }, 60) }} />}
-    {!ask && held.length > 1 && <p class="hint more-held">{plural(held.length - 1, 'other agent')} also held. Open {held.length > 2 ? 'them' : 'it'} from the timeline.</p>}
-    {!ask && !stop && app.settings.savings.handover && pct >= app.settings.handoverPercent && !['work', 'paused'].includes(s.agents[0]!.code) && <section class="card"><h3>This conversation fills {pct}% of the model's memory</h3><p>Every message now resends about {tokens(s.agents[0]!.usage.context)} tokens. A new conversation with a short handover costs less.</p><div class="acts"><Button kind="go" onClick={() => set({ tab: 'Context' })}>Prepare a handover</Button></div></section>}
+    {!ask && held.length > 1 && <p class="hint more-held">{plural(held.length - 1, 'other agent')} also held. Open {held.length > 2 ? 'them' : 'it'} in Details.</p>}
+    {!ask && !stop && app.settings.savings.handover && pct >= app.settings.handoverPercent && !['work', 'paused'].includes(s.agents[0]!.code) && <section class="card"><h3>This conversation fills {pct}% of the model's memory</h3><p>Every message now resends about {tokens(s.agents[0]!.usage.context)} tokens. A new conversation with a short handover costs less.</p><div class="acts"><Button kind="go" onClick={() => set({ side: 'context' })}>Prepare a handover</Button></div></section>}
+    {!ask && !stop && ready && <section class="card done"><h3>{plural(s.snapshot.files, 'file')} changed</h3><div class="acts"><span class="count"><span class="plus">+{s.snapshot.plus}</span> <span class="minus">-{s.snapshot.minus}</span></span><Button kind="go" onClick={() => set({ side: 'changes' })}>Review changes</Button></div></section>}
     {a.id.startsWith('look-') ? <p class="hint">The second look takes no messages. <Button kind="line" onClick={() => openAgent('main')}>Write to the main agent</Button></p> : <div class="composer">
       <textarea id="reply" ref={box} rows={2} aria-label={label} placeholder={label} value={text} onInput={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }} />
       <div class="foot">
-        <Button class="loaded" onClick={() => set({ tab: 'Context' })}>{on ? `${on} of ${s.kit.length} tools and skills loaded` : s.kit.length ? 'No extra tools loaded' : s.agent === 'antigravity' ? 'Loads all its own tools' : 'No tools to load'}</Button>
-        {s.approvals !== 'sandbox' && s.agent !== 'antigravity' && <Button class="loaded" aria-pressed={s.approvals === 'auto'} title={s.approvals === 'auto' ? 'The agent’s own safety check looks at risky steps. Press to be asked instead.' : 'You are asked before commands. Press to let the agent’s own safety check decide.'} onClick={() => void attempt(async () => { const approvals = s.approvals === 'auto' ? 'ask' : 'auto'; await call('session.approvals', { id: s.id, approvals }); if (s.agent === 'codex' && s.agents.some((x) => x.code === 'work')) toast('Codex follows this from your next message on.') })}>{s.approvals === 'auto' ? 'Safe auto' : 'Ask every time'}</Button>}
-        <span class="grow" />{s.level && !s.level.up ? <span>{rungName(s.level.small, s.model ?? 'Usual model')}</span> : (s.model ?? s.level?.full.model) && <span>{s.model ?? s.level?.full.model}</span>}<AgentTag k={s.agent} />
+        {s.approvals !== 'sandbox' && s.agent !== 'antigravity' && <Button class="mode" aria-pressed={s.approvals === 'auto'} title={s.approvals === 'auto' ? 'The agent’s own safety check looks at risky steps. Press to be asked instead.' : 'You are asked before commands. Press to let the agent’s own safety check decide.'} onClick={() => void attempt(async () => { const approvals = s.approvals === 'auto' ? 'ask' : 'auto'; await call('session.approvals', { id: s.id, approvals }); if (s.agent === 'codex' && s.agents.some((x) => x.code === 'work')) toast('Codex follows this from your next message on.') })}><Icon n={s.approvals === 'auto' ? 'shield' : 'hand'} size={14} />{s.approvals === 'auto' ? 'Safe auto' : 'Ask every time'}</Button>}
+        <Button class="loaded" onClick={() => set({ side: 'context' })}>{on ? `${on} of ${s.kit.length} tools and skills loaded` : s.kit.length ? 'No extra tools loaded' : s.agent === 'antigravity' ? 'Loads all its own tools' : 'No tools to load'}</Button>
+        <span class="grow" />{s.level && !s.level.up ? <span>{rungName(s.level.small, s.model ?? 'Usual model')}</span> : (s.model ?? s.level?.full.model) && <span>{s.model ?? s.level?.full.model}</span>}
         <Button kind="go" class="send" aria-label="Send" disabled={!text.trim() || busy} onClick={() => void send()}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" /></svg></Button>
       </div>
     </div>}

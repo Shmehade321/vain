@@ -293,7 +293,10 @@ export function startAntigravity(o: RunOptions, host: Host): Run {
     if (x.status === 'failed') expiry.get(id)?.()
     steps.delete(id); done.add(id); calm(id)
     if (agent === 'main') { waiting = true; host.now('main', 'Thinking') }
-    if (name === 'invoke_subagent' && x.status === 'completed') for (const [n, role] of roles(i).entries()) { const sub = `${id}-${n}`; subs.set(sub, { name: role, live: true }); host.agent(sub, role, 'main') }
+    if (name === 'invoke_subagent' && x.status === 'completed') {
+      const all = roles(i).map((role, n) => { const sub = `${id}-${n}`; subs.set(sub, { name: role, live: true }); host.agent(sub, role, 'main'); return sub })
+      host.itemDone(s.agent, id, { agents: all })
+    }
     tail = tail.then(() => completed(s.agent, s.step, x)).catch((e) => console.error('a step of Antigravity could not be recorded', e))
     // A step with wrong arguments fails before it asks. One that failed by itself has an exit code.
     if ((x.kind === 'execute' || x.kind === 'edit') && !granted.has(id) && (x.status === 'completed' || typeof x.rawOutput?.exit_code === 'number')) halt(s.step)

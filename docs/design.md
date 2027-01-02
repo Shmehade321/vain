@@ -10,12 +10,15 @@ It answers three complaints: wasted tokens, unexplained crashes and hangs, and s
 
 ## What a person sees
 
-- **Sessions (left):** Needs you, Working, Ready to review. Each row has a state glyph, title, age, one line of status, the agent, and how many subagents and processes run. Agent sign-in and usage at the bottom.
-- **Timeline (top middle):** one lane per agent on a shared clock. Block height is tokens added (square-root scale), dashed outline is what was trimmed, red is a failure. Arrow keys move along a lane; Enter opens the step.
-- **Conversation (middle):** the selected agent's messages and steps. Approvals and stop notices dock above the message box while other agents keep working.
-- **Live activity (right):** Subagents, Processes, Context, Changes. Each number is a tab.
+- **Sessions (left):** Needs you, Working, Ready to review. Each row has the agent's icon, the title and one line of status. Agent sign-in and usage at the bottom.
+- **Conversation (middle):** the selected agent's messages. Steps between two messages fold into one line, such as "Read 2 files, ran 3 commands", and open to show each. Subagents appear as a list with what each is doing now. Approvals and stop notices dock above the message box, one at a time, while other agents keep working.
+- **Changes (right, closed at first):** the changed files, the selected file's changes with line numbers, and the commit. It opens beside the conversation, from the header, from an edit, or from the notice that the work is ready.
+- **Details (right, closed at first):** subagents, background processes and the context used. From here the person opens *Context and tools* and the timeline.
+- **Timeline (above the conversation, off at first):** one lane per agent on a shared clock. Block height is tokens added (square-root scale), dashed outline is what was trimmed, red is a failure. Arrow keys move along a lane; Enter opens the step.
 - **New session:** task, folder, agent, how commands are approved, and the setup step. As you type, vain lists the skills and MCP servers it will load, why, and what they cost, with a switch for each.
 - **Settings:** sign-in of Codex and Antigravity, API keys, loop limit, token limit, each saving on or off.
+
+The screen shows the conversation and at most one thing that needs the person. Everything else is one click away.
 
 Rules: dark and light themes with text contrast of at least 4.5:1; every control works from the keyboard with a visible focus ring; state is never shown by color alone; nothing moves under reduced motion; no invented numbers. A figure vain estimates is marked "about", and one it does not know is left out.
 

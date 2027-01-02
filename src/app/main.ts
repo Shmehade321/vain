@@ -73,7 +73,7 @@ function notify(p: Push) {
 function open() {
   const dark = readTheme() === 'dark'
   win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 420, minHeight: 560, show: false, ...(process.platform === 'darwin' ? {} : { icon: path.join(__dirname, 'icon.png') }), title: 'vain', backgroundColor: dark ? '#0f1618' : '#e6ecec',
+    width: 1440, height: 900, minWidth: 420, minHeight: 560, show: false, ...(process.platform === 'darwin' ? {} : { icon: path.join(__dirname, 'icon.png') }), title: 'vain', backgroundColor: dark ? '#161718' : '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, spellcheck: false },
   })
   const page = pathToFileURL(path.join(root, 'ui', 'index.html')).href
@@ -95,7 +95,7 @@ reply('call', (method: Method, params) => { if (OWN.has(method)) throw new UserE
 reply('ready', () => { heard = true; tell('link', link) })
 reply('pick', async (what: 'folder' | 'file') => (await dialog.showOpenDialog(win!, { properties: [what === 'folder' ? 'openDirectory' : 'openFile'], buttonLabel: 'Choose' })).filePaths[0])
 reply('copy', (t: string) => clipboard.writeText(String(t)))
-reply('theme', (t: string) => { if (t === 'dark' || t === 'light') { fs.writeFileSync(themeFile, t); win?.setBackgroundColor(t === 'dark' ? '#0f1618' : '#e6ecec') } })
+reply('theme', (t: string) => { if (t === 'dark' || t === 'light') { fs.writeFileSync(themeFile, t); win?.setBackgroundColor(t === 'dark' ? '#161718' : '#ffffff') } })
 reply('open', async (address: string) => {
   const u = new URL(address)
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new UserError('Vain only opens web addresses.')

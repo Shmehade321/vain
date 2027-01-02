@@ -9,14 +9,15 @@ declare global { interface Window { vain: Bridge } }
 export const bridge = window.vain
 
 export type View = { at: 'session'; id: string } | { at: 'new' } | { at: 'settings' }
-export type Tab = 'Subagents' | 'Processes' | 'Context' | 'Changes'
+/** What is open beside the conversation. Nothing is, until the person asks. */
+export type Side = 'details' | 'context' | 'changes'
 interface App {
   link: Link; loaded: boolean; platform: string
   sessions: Map<string, SessionState>; procs: Proc[]; agents: AgentInfo[]; limits: Limits[]; settings: Settings
-  view: View; tab: Tab; toast?: { text: string; bad: boolean; n: number }
+  view: View; side?: Side; /** The file shown in the changes. */ file?: string; lanes: boolean; toast?: { text: string; bad: boolean; n: number }
   theme: 'dark' | 'light'
 }
-export let app: App = { link: { state: 'connecting' }, loaded: false, platform: '', sessions: new Map(), procs: [], agents: [], limits: [], settings: DEFAULTS, view: { at: 'new' }, tab: 'Subagents', theme: location.hash === '#light' ? 'light' : 'dark' }
+export let app: App = { link: { state: 'connecting' }, loaded: false, platform: '', sessions: new Map(), procs: [], agents: [], limits: [], settings: DEFAULTS, view: { at: 'new' }, lanes: false, theme: location.hash === '#light' ? 'light' : 'dark' }
 
 const listeners = new Set<() => void>()
 let queued = false

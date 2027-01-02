@@ -2,6 +2,7 @@ import { memo } from 'preact/compat'
 import type { Item } from '../shared/events.ts'
 import { clip, oneLine, tokens } from '../shared/format.ts'
 import type { AgentState, SessionState } from '../shared/state.ts'
+import { verbOf } from '../shared/view.ts'
 import { AGENT_STATE, agentGlyph, COL, Glyph } from './bits.tsx'
 
 const LAST = 80
@@ -27,7 +28,7 @@ export function scale(s: SessionState, now: number): { at: (t: number) => number
   return { cut: start > s.t0, at: (t) => { if (t <= start) return 0; let l = 0, r = marks.length - 1; while (l < r) { const m = (l + r + 1) >> 1; if (marks[m]![0] <= t) l = m; else r = m - 1 } const p = marks[l]!, n = marks[l + 1]; return ((p[1] + (n ? (t - p[0]) / (n[0] - p[0]) * (n[1] - p[1]) : 0)) / total) * 100 } }
 }
 
-export const stepLabel = (i: Item) => `${i.verb} ${clip(oneLine(i.text, 300), 120)}`
+export const stepLabel = (i: Item) => `${verbOf(i)} ${clip(oneLine(i.text, 300), 120)}`
 const cost = (i: Item) => (i.sent === undefined ? '' : `, about ${tokens(i.sent)} tokens${i.raw ? `, trimmed from ${tokens(i.raw)}` : ''}`)
 
 export const Timeline = memo(({ s, now, view, step, open, pick }: { s: SessionState; now: number; view: string; step?: string; open: (agent: string) => void; pick: (agent: string, item: string) => void }) => {

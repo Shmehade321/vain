@@ -191,6 +191,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (i.type === 'agentMessage') { if (i.text.trim()) host.item(agent, { id: i.id, kind: 'say', text: plain(i.text), cat: 'chat', sent: estimate(i.text), end: Date.now() }); return }
     if (i.type === 'contextCompaction') { host.item(agent, { id: i.id, kind: 'note', text: 'Codex summarized the conversation to make room', cat: 'chat', end: Date.now() }); return }
     if (i.type === 'collabAgentToolCall' && i.tool === 'spawnAgent') for (const t of i.receiverThreadIds ?? []) { if (i.model) models.set(t, i.model); if (names.get(t) === undefined || names.get(t) === 'Subagent') known(t, oneLine(i.prompt ?? 'Subagent', 60)) }
+    if (step && i.type === 'collabAgentToolCall' && i.receiverThreadIds?.length) host.itemDone(agent, i.id, { agents: i.receiverThreadIds })
     if (i.agentThreadId && i.model) models.set(i.agentThreadId, i.model)
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)

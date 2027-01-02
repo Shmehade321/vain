@@ -14,29 +14,31 @@ const size = (w: number, h: number) => r.app.evaluate(({ BrowserWindow }, [w, h]
 const shot = async (n: string) => { if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); await r.page.screenshot({ path: path.join(process.env.SHOTS, `${n}.png`) }) } }
 const clean = async (p: Page) => { expect(await faint(p)).toEqual([]); expect(await unnamed(p)).toEqual([]); expect(await sideways(p)).toBeLessThanOrEqual(0) }
 const both = async (p: Page) => { await clean(p); await p.getByRole('button', { name: 'Use light theme' }).click(); await clean(p); await p.getByRole('button', { name: 'Use dark theme' }).click() }
-const tab = (n: string) => r.page.getByRole('button', { name: new RegExp(`^${n}:`) }).click()
+const open = (n: 'Changes' | 'Details') => r.page.locator('header').getByRole('button', { name: new RegExp(`^${n}`) }).click()
+const context = async () => { if (!(await r.page.getByRole('heading', { name: 'Details' }).isVisible())) await open('Details'); await r.page.getByRole('button', { name: 'Context and tools' }).click() }
 const begin = async (task: string) => { await r.page.getByLabel('Task', { exact: true }).fill(task); await r.page.getByRole('button', { name: 'Start session' }).click() }
 const results = (b: any) => JSON.stringify(b.messages).split('"tool_result"').length - 1
 
 test('a session from the task to the commit', async () => {
   r = await rig('storefront', story(() => newest(r.w)), shop); await size(1440, 900); const p = r.page
-  await p.getByLabel('Task', { exact: true }).fill('add a column to the orders table'); await expect(p.getByRole('switch', { name: /^postgres/ })).toBeChecked()
+  await p.getByText(/^Tools and skills/).click(); await p.getByLabel('Task', { exact: true }).fill('add a column to the orders table'); await expect(p.getByRole('switch', { name: /^postgres/ })).toBeChecked()
   await p.getByLabel('Task', { exact: true }).fill(TASK); await expect(p.getByRole('switch', { name: /^postgres/ })).not.toBeChecked(); await expect(p.getByRole('switch', { name: /^browser/ })).toBeChecked()
   await both(p); await shot('1-new-session')
   await p.getByRole('button', { name: 'Start session' }).click()
-  const card = p.getByRole('region', { name: 'Needs you' }); await expect(card).toContainText('failed 3 times with the same error', { timeout: 30_000 }); await expect(card).toContainText('waiting for #pay-button')
-  await expect(p.getByRole('button', { name: 'Subagents: 2 of 4 subagents working' })).toBeVisible(); await expect(p.getByRole('complementary').getByText('node scripts/dev.mjs')).toBeVisible()
+  const card = p.getByRole('region', { name: 'Needs you' }); await expect(card).toContainText('failed 3 times with the same error', { timeout: 30_000 }); await p.getByRole('button', { name: 'What happened' }).click(); await expect(card).toContainText('waiting for #pay-button'); await p.getByRole('button', { name: 'What happened' }).click(); await expect(card).not.toContainText('waiting for'); await shot('2-held')
+  await expect(p.getByRole('complementary')).toHaveCount(0); await expect(p.locator('.parts').getByRole('button', { name: /Fix checkout tests.*Needs you/ })).toBeVisible(); await open('Details')
+  await expect(p.getByRole('heading', { name: '2 of 4 subagents working' })).toBeVisible(); await expect(p.getByRole('complementary').getByText('node scripts/dev.mjs')).toBeVisible()
   await p.waitForTimeout(2_200); await p.getByRole('button', { name: 'Log of node scripts/dev.mjs' }).click(); await expect(p.locator('pre', { hasText: 'Ready on http://localhost:3000' })).toBeVisible()
-  await both(p); await shot('2-held')
+  await both(p); await shot('2-held-details')
   await p.getByRole('button', { name: 'Use light theme' }).click(); await shot('3-held-light'); await p.getByRole('button', { name: 'Use dark theme' }).click()
-  await p.getByRole('button', { name: 'Redirect' }).click(); await expect(p.locator('#reply')).toBeFocused(); await p.locator('#reply').fill('Stop raising the wait. Check what the pay button is called now, then fix that.'); await p.keyboard.press('Enter')
+  await p.getByRole('button', { name: 'Give it a hint' }).click(); await expect(p.locator('#reply')).toBeFocused(); await p.locator('#reply').fill('Stop raising the wait. Check what the pay button is called now, then fix that.'); await p.keyboard.press('Enter')
   await expect(p.getByText('All 12 checkout tests pass.')).toBeVisible({ timeout: 20_000 }); await expect(card).toHaveCount(0)
-  await expect(p.locator('header .tag')).toHaveText('Claude'); await expect(p.locator('.session .tag')).toHaveText('Claude'); await expect(p.locator('.say .from').first()).toBeVisible()
-  await p.locator('.step', { hasText: '12 passed' }).getByRole('button').first().click(); await p.getByRole('button', { name: 'Complete output' }).click(); await expect(p.getByLabel('Step output')).toContainText('GET /api/items/350 '); await shot('4-redirected')
-  await tab('Context'); await expect(p.getByText(/Trimming kept about/)).toBeVisible(); await clean(p); await shot('5-context')
-  await tab('Changes'); await expect(p.getByText("+export const button = '#pay-now'")).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled(); await both(p)
+  await expect(p.locator('header .tag')).toHaveText('Claude'); await expect(p.locator('.session')).toContainText('Claude'); await expect(p.locator('.say .from').first()).toBeVisible()
+  await p.locator('.sum').last().click(); await p.locator('.step', { hasText: '12 passed' }).getByRole('button').first().click(); await p.getByRole('button', { name: 'Complete output' }).click(); await expect(p.getByLabel('Step output')).toContainText('GET /api/items/350 '); await shot('4-redirected')
+  await context(); await expect(p.getByText(/Trimming kept about/)).toBeVisible(); await clean(p); await shot('5-context')
+  await open('Changes'); await p.getByRole('group', { name: 'Changed files' }).getByRole('button', { name: /^checkout.spec.js/ }).click(); await expect(p.getByText("+export const button = '#pay-now'")).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled(); await both(p)
   await p.getByRole('button', { name: 'Back to main agent' }).click()
-  await expect(p.locator('header').getByRole('status')).toHaveText('Ready to review', { timeout: 70_000 }); await p.getByRole('button', { name: 'Commit' }).click()
+  await expect(p.locator('header').getByRole('status')).toHaveText('Ready to review', { timeout: 70_000 }); await p.getByRole('complementary').getByRole('button', { name: 'Close' }).click(); await shot('5-ready'); await p.getByRole('button', { name: 'Review changes' }).click(); await p.getByRole('button', { name: 'Commit' }).click()
   await expect(p.getByRole('heading', { name: /Committed to vain\/move-checkout/ })).toBeVisible(); await shot('6-committed'); expect(r.w.git('log', '--all', '--format=%s')).toContain('Move checkout')
   await p.getByRole('button', { name: 'Archive session' }).click(); await expect(p.getByText('What needs doing?')).toBeVisible(); expect(r.w.git('branch')).toContain('vain/move-checkout'); expect(r.w.git('worktree', 'list').trim().split('\n')).toHaveLength(1)
 })
@@ -55,7 +57,7 @@ test('questions, approvals and plans', async () => {
 test('safe auto, chosen at the start and switched off in the session', async () => {
   const steps: Reply[] = [{ tools: [sh('touch made')] }, { text: 'Made it.' }, { tools: [sh('touch ../outside')] }]
   r = await rig('auto', (b) => steps[results(b) + Number(JSON.stringify(b.messages).includes('Now the other'))] ?? { text: 'ok' }); await size(1440, 900); const p = r.page
-  await p.getByLabel('Task', { exact: true }).fill('Make a file'); await p.getByText('Commands, setup and model').click(); await p.getByRole('radio', { name: /Safe auto/ }).check(); await both(p); await shot('17-safe-auto-new')
+  await p.getByLabel('Task', { exact: true }).fill('Make a file'); await p.getByLabel('When it wants to run a command').selectOption('auto'); await both(p); await shot('17-safe-auto-new')
   await p.getByRole('button', { name: 'Start session' }).click(); await expect(p.getByText('Made it.')).toBeVisible({ timeout: 30_000 }); expect(fs.existsSync(path.join(newest(r.w), 'made'))).toBe(true)
   const shield = p.getByRole('button', { name: 'Safe auto' }); await expect(shield).toHaveAttribute('aria-pressed', 'true'); await both(p); await shot('18-safe-auto-session'); await shield.click()
   await expect(p.getByRole('button', { name: 'Ask every time' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
@@ -75,15 +77,15 @@ test('an Antigravity session, with settings of the repository', async () => {
     }, { GOOGLE_GEMINI_BASE_URL: api.url, GEMINI_API_KEY: 'k-local-test-0001' })
     await size(1440, 900); const p = r.page, start = p.getByRole('button', { name: 'Start session' })
     await p.getByRole('button', { name: 'Antigravity' }).click(); await p.getByLabel('Task', { exact: true }).fill('Move the cart to the new prices'); await expect(p.getByText('This repository brings its own Antigravity settings')).toBeVisible(); await expect(p.getByText('commands that run by themselves')).toBeVisible()
-    await expect(start).toBeDisabled(); await both(p); await shot('13-antigravity-new'); await p.getByRole('checkbox', { name: /Allow them/ }).check(); await p.getByText('Commands, setup and model').click(); await expect(p.getByRole('radio', { name: /sandbox/ })).toBeDisabled(); await start.click()
+    await expect(start).toBeDisabled(); await both(p); await shot('13-antigravity-new'); await p.getByRole('checkbox', { name: /Allow them/ }).check(); for (const n of [/Safe auto/, /sandbox/]) await expect(p.getByRole('option', { name: n })).toBeDisabled(); await start.click()
     await expect(p.getByLabel('What it wants to run')).toHaveText('git grep -n total', { timeout: 20_000 }); await both(p); await shot('14-antigravity-approval'); await expect(p.getByRole('button', { name: 'Allow once' })).toBeEnabled(); await p.getByRole('button', { name: 'Allow once' }).click()
-    await expect(p.getByText('counts the second item twice')).toBeVisible({ timeout: 20_000 }); await expect(p.locator('header .tag')).toHaveText('Antigravity'); await tab('Changes'); await expect(p.getByText('a + b * 2').first()).toBeVisible(); await both(p); await shot('15-antigravity-done')
+    await expect(p.getByText('counts the second item twice')).toBeVisible({ timeout: 20_000 }); await expect(p.locator('header .tag')).toContainText('Antigravity'); await open('Changes'); await expect(p.getByText('a + b * 2').first()).toBeVisible(); await both(p); await shot('15-antigravity-done')
     await p.getByRole('button', { name: 'Use light theme' }).click(); await shot('16-antigravity-light')
   } finally { api.close() }
 })
 
 test('the service dies in the middle of a turn', async () => {
-  r = await rig('crash', (b) => (JSON.stringify(b.messages.at(-1)).includes('Continue where') ? { text: 'Picked up where I left off.' } : { text: 'Working on it.', tools: [sh('node -e "setTimeout(()=>{},60000)"')] }), shop); await size(1440, 900); const p = r.page; await begin('Long job')
+  r = await rig('crash', (b) => (JSON.stringify(b.messages.at(-1)).includes('Continue where') ? { text: 'Picked up where I left off.' } : { text: 'Working on it.', tools: [sh('node -e "setTimeout(()=>{},60000)"')] }), shop); await size(1440, 900); const p = r.page; await begin('Long job'); await open('Details')
   await expect(p.getByRole('complementary').getByText(/setTimeout/).first()).toBeVisible({ timeout: 15_000 })
   process.kill(JSON.parse(fs.readFileSync(path.join(r.w.data, 'service.json'), 'utf8')).pid, 'SIGKILL')
   await expect(p.getByRole('region', { name: 'Needs you' })).toContainText('Vain restarted', { timeout: 15_000 }); await clean(p); await shot('9-restarted')
@@ -98,7 +100,7 @@ test('a repository that brings its own settings, and files left out of a commit'
   await expect(p.getByText('This repository brings its own Claude settings')).toBeVisible(); await expect(p.getByLabel(/Allow them/)).not.toBeChecked(); await both(p); await shot('11-repository-settings')
   await p.getByLabel(/Allow them/).check(); fs.writeFileSync(path.join(r.w.repo, '.claude/settings.json'), hook.replace('node -e 1', 'node -e 2')); await begin('Make a key')
   await expect(p.getByText(/changed since you looked/)).toBeVisible(); await expect(p.getByLabel(/Allow them/)).not.toBeChecked(); await expect(p.getByRole('button', { name: 'Start session' })).toBeEnabled(); await p.getByRole('button', { name: 'Start session' }).click()
-  await expect(p.getByText('Done.')).toBeVisible(); await tab('Changes'); await expect(p.getByText('Left out of the commit')).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled()
+  await expect(p.getByText('Done.')).toBeVisible(); await open('Changes'); await expect(p.getByText('Left out of the commit')).toBeVisible(); await expect(p.getByRole('button', { name: 'Commit' })).toBeDisabled()
   await p.getByRole('checkbox', { name: 'server.pem' }).check(); await both(p); await p.getByRole('button', { name: 'Commit' }).click(); await expect(p.getByText(/^Committed to/)).toBeVisible()
   await p.getByRole('button', { name: 'Archive session' }).click(); await expect(p.getByText('What needs doing?')).toBeVisible()
 })
@@ -144,13 +146,16 @@ test('keyboard, narrow windows and speed with ten running sessions', async () =>
   await size(1440, 900); await p.getByRole('button', { name: /Session number 3/ }).click(); await expect(p.getByRole('heading', { level: 2, name: 'Session number 3' })).toBeVisible(); const w = await walk(p); expect(w.hidden).toEqual([]); expect(w.stops, w.path.join(' | ')).toBeGreaterThan(25)
   // The window hears that it is connected again: what is on screen, and where the keyboard is, must stay.
   const hear = (link: unknown) => r.app.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows()[0]!.webContents.send('link', l), link)
-  const hide = p.getByRole('button', { name: 'Hide timeline' }); await hide.focus()
+  await open('Details'); await p.getByRole('button', { name: 'Timeline', exact: true }).click(); const hide = p.getByRole('button', { name: 'Hide timeline' }); await hide.focus()
   await r.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!.webContents; w.send('link', { state: 'up' }); w.send('link', { state: 'up' }); const t = Date.now(); while (Date.now() - t < 400); }) // The answer takes a while, as on a busy computer.
   await p.waitForTimeout(500); await expect(hide).toBeFocused()
   await hear({ state: 'failed', message: 'No reason given.' }); await expect(p.getByRole('heading', { name: 'Vain could not start its background service' })).toBeVisible()
   await hear({ state: 'up' }); await expect(p.getByRole('heading', { level: 2, name: 'Session number 3' })).toBeVisible()
   const lane = p.getByRole('group', { name: 'Steps of Main agent' }).getByRole('button'); await lane.last().focus(); await p.keyboard.press('ArrowLeft'); await expect(lane.nth(-2)).toBeFocused(); await p.keyboard.press('Enter'); await expect(p.locator('.step.open')).toHaveCount(1)
   for (const [a, b] of [[1000, 700], [640, 800], [420, 700]] as const) { await size(a, b); await p.waitForTimeout(300); expect(await sideways(p)).toBeLessThanOrEqual(0) }
+  // A medium window has no room for both, so the changes cover the conversation until they are closed.
+  await size(1440, 900); await open('Changes'); const main = p.locator('main'), side = p.locator('.right.wide'); await expect(main).toBeVisible(); await size(1000, 700); await expect(main).toBeHidden()
+  const box = (await side.boundingBox())!; expect(box.x + box.width).toBeLessThanOrEqual(1001); expect(box.width).toBeGreaterThan(700); await shot('19-changes-medium'); await clean(p); await side.getByRole('button', { name: 'Close' }).click(); await expect(main).toBeVisible()
 })
 test('a session that starts small and moves up when the tests fail', async () => {
   r = await rig('small', (b) => { const t = JSON.stringify(b.messages), up = t.includes('it failed'), word = up ? 'right' : 'wrong'; return t.includes(`echo ${word}`) ? { text: up ? 'The total is right now.' : 'The total is fixed.' } : { tools: [sh(`echo ${word} > total.txt`)] } },
@@ -159,5 +164,5 @@ test('a session that starts small and moves up when the tests fail', async () =>
   await p.getByRole('button', { name: 'New session' }).first().click(); await expect(p.getByText(/moves up to your model if npm test fails/)).toBeVisible(); await clean(p)
   await begin('Fix the total'); await p.getByRole('button', { name: 'Allow once' }).click(); await expect(p.getByText(/moved up from/)).toBeVisible({ timeout: 20_000 }); await p.getByRole('button', { name: 'Allow once' }).click()
   await expect(p.getByText('The total is right now.')).toBeVisible({ timeout: 20_000 }); await expect(p.locator('header').getByRole('status')).toHaveText('Ready to review', { timeout: 20_000 })
-  await tab('Context'); await expect(p.getByText(/^Moved up from/)).toBeVisible(); await both(p); await shot('13-moved-up'); expect(r.errors).toEqual([])
+  await context(); await expect(p.getByText(/^Moved up from/)).toBeVisible(); await both(p); await shot('13-moved-up'); expect(r.errors).toEqual([])
 })

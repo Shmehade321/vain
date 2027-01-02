@@ -2,42 +2,38 @@ import { useEffect, useState } from 'preact/hooks'
 import type { Cat } from '../shared/events.ts'
 import { bytes, clock, plural, tokens } from '../shared/format.ts'
 import { dollars, rungName, spent, usedBy } from '../shared/models.ts'
-import type { FileDiff, Proc } from '../shared/protocol.ts'
-import { running, sessionCode, type SessionState } from '../shared/state.ts'
+import type { Proc } from '../shared/protocol.ts'
+import { running, type SessionState } from '../shared/state.ts'
 import { agentGlyph, Button, COL, Glyph, INK, Switch } from './bits.tsx'
-import { app, attempt, bridge, call, set, type Tab, toast } from './store.ts'
+import { Icon } from './icons.tsx'
+import { app, attempt, call, set } from './store.ts'
 
-const inUse = (a: SessionState['agents'][number]) => a.usage.context
 /** How long an agent that should be working has shown nothing new, once that is long enough to mention. */
 export function quietFor(a: SessionState['agents'][number], now: number): number | undefined { const last = a.items.at(-1), t = now - (last?.end ?? last?.t ?? a.from); return a.code === 'work' && t > app.settings.quietSeconds * 1000 ? t : undefined }
-export function Activity({ s, now, openAgent }: { s: SessionState; now: number; openAgent: (id: string) => void }) {
-  const procs = app.procs.filter((p) => p.session === s.id), live = procs.filter((p) => p.state === 'running'), main = s.agents[0]!, subs = s.agents.slice(1)
+/** What runs behind the conversation. Everything here can be left closed: what needs the person is in the conversation. */
+export function Details({ s, now, openAgent }: { s: SessionState; now: number; openAgent: (id: string) => void }) {
+  const procs = app.procs.filter((p) => p.session === s.id), main = s.agents[0]!, subs = s.agents.slice(1), n = running(s)
   const pct = main.usage.window ? Math.round((main.usage.context / main.usage.window) * 100) : undefined
-  const tiles: [Tab, string, string][] = [
-    ['Subagents', String(running(s)), `${running(s)} of ${plural(subs.length, 'subagent')} working`],
-    ['Processes', String(live.length), `${plural(live.length, 'process', 'processes')} running`],
-    ['Context', main.usage.context ? tokens(main.usage.context) : '0', `${tokens(main.usage.context)} tokens in the main conversation`],
-    ['Changes', s.snapshot.files ? `+${s.snapshot.plus} -${s.snapshot.minus}` : '0', `${plural(s.snapshot.files, 'file')} changed`],
-  ]
-  const used = spent(usedBy(s))
-  return <aside class="side right" aria-label="Session activity">
-    <div class="tiles" role="group" aria-label="Activity">{tiles.map(([t, v, l]) => <button type="button" key={t} aria-pressed={app.tab === t} aria-label={`${t}: ${l}`} onClick={() => set({ tab: t })}><b class={v.length > 8 ? 'long' : ''}>{v}</b><span>{t}</span></button>)}</div>
+  if (app.side === 'context') return <aside class="side right" aria-label="Session details"><div class="bar-top"><Button onClick={() => set({ side: 'details' })}>Back to details</Button><span class="grow" /><Close /></div><div class="panel scroll"><Context s={s} pct={pct} used={spent(usedBy(s))} /></div></aside>
+  return <aside class="side right" aria-label="Session details">
+    <div class="bar-top"><h2>Details</h2><span class="grow" /><Close /></div>
     <div class="panel scroll">
-      {app.tab === 'Subagents' && <>
-        <p class="hint">{subs.length ? `${running(s)} of ${subs.length} working` : 'No subagents yet. They appear here when the agent splits up its work.'}</p>
+      <section><h2>{subs.length ? `${n} of ${plural(subs.length, 'subagent')} working` : 'Subagents'}</h2>
+        {!subs.length && <p class="hint">None yet. They appear when the agent splits up its work.</p>}
         {[...subs].sort((a, b) => Number(b.code === 'held') - Number(a.code === 'held') || Number(b.code === 'work') - Number(a.code === 'work') || b.from - a.from).map((a) => {
           const g = agentGlyph(a.code), quiet = quietFor(a, now)
-          return <section class="row" key={a.id}><div><Glyph g={g} /><h3>{a.name}</h3><span class="num">{inUse(a) ? `${tokens(inUse(a))}, ` : ''}{clock((a.to ?? now) - a.from)}</span></div>
-            <div class="sub"><span style={{ color: quiet ? 'var(--need)' : INK[g] }}>{quiet ? `Quiet for ${clock(quiet)}: ${a.now}` : a.now}</span><Button aria-label={`Open ${a.name}`} onClick={() => openAgent(a.id)}>Open</Button>{['work', 'held', 'paused'].includes(a.code) && <Button aria-label={`Stop ${a.name}`} onClick={() => void attempt(() => call('agent.stop', { id: s.id, agent: a.id }))}>Stop</Button>}</div></section>
-        })}
-        <h2>Background processes</h2>
-      </>}
-      {(app.tab === 'Subagents' || app.tab === 'Processes') && <Procs id={s.id} procs={procs} now={now} />}
-      {app.tab === 'Context' && <Context s={s} pct={pct} used={used} />}
-      {app.tab === 'Changes' && <Changes key={s.id} s={s} />}
+          return <div class="row" key={a.id}><div><Glyph g={g} /><h3>{a.name}</h3><span class="num">{clock((a.to ?? now) - a.from)}</span></div>
+            <div class="sub"><span style={{ color: quiet ? 'var(--need)' : INK[g] }}>{quiet ? `Quiet for ${clock(quiet)}: ${a.now}` : a.now}</span><Button aria-label={`Open ${a.name}`} onClick={() => openAgent(a.id)}>Open</Button>{['work', 'held', 'paused'].includes(a.code) && <Button aria-label={`Stop ${a.name}`} onClick={() => void attempt(() => call('agent.stop', { id: s.id, agent: a.id }))}>Stop</Button>}</div></div>
+        })}</section>
+      <section><h2>Running in the background</h2><Procs id={s.id} procs={procs} now={now} /></section>
+      <section><h2>Context used</h2>
+        {pct !== undefined && <div class="meter" aria-hidden="true"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>}
+        <p class="hint">{main.usage.context ? `${tokens(main.usage.context)}${main.usage.window ? ` of ${tokens(main.usage.window)}` : ''} tokens in the main conversation` : 'The agent has not reported its use yet.'}</p>
+        <div class="acts"><Button kind="line" onClick={() => set({ side: 'context' })}>Context and tools</Button><Button kind="line" aria-pressed={app.lanes} onClick={() => set({ lanes: !app.lanes })}>Timeline</Button></div></section>
     </div>
   </aside>
 }
+const Close = () => <Button class="icon" aria-label="Close" onClick={() => set({ side: undefined })}><Icon n="close" /></Button>
 
 function Procs({ id, procs, now }: { id: string; procs: Proc[]; now: number }) {
   const [log, setLog] = useState<Record<string, string>>({})
@@ -48,11 +44,11 @@ function Procs({ id, procs, now }: { id: string; procs: Proc[]; now: number }) {
     <p class="hint">{live.length ? `${live.length} running, ${bytes(mem)} of memory` : 'Nothing running. Dev servers, test runs and tool servers appear here.'}</p>
     {procs.map((p) => {
       const on = p.state === 'running', g = on ? 'work' : p.ok === false ? 'err' : p.ok ? 'done' : 'off'
-      return <section class="row" key={p.id}><div><Glyph g={g} /><h3 class="mono">{p.command}</h3><span class="num">{clock((p.until ?? now) - p.since)}</span></div>
+      return <div class="row" key={p.id}><div><Glyph g={g} /><h3 class="mono">{p.command}</h3><span class="num">{clock((p.until ?? now) - p.since)}</span></div>
         <div class="sub"><span>{on ? `${p.kind === 'server' ? 'Tool server, ' : p.kind === 'helper' ? 'Started by the agent program itself, ' : ''}${p.cpu !== undefined && app.platform !== 'win32' ? `${p.cpu}% CPU, ` : ''}${bytes(p.memory ?? 0)}` : p.ok === false ? 'Ended with an error' : p.ok ? 'Finished' : 'Ended'}</span>
           {p.hasLog && <Button aria-expanded={log[p.id] !== undefined} aria-label={`Log of ${p.command}`} onClick={() => { if (log[p.id] === undefined) void load(p); else setLog(({ [p.id]: _, ...rest }) => rest) }}>Log</Button>}
           {on && <Button aria-label={`Stop ${p.command}`} onClick={() => void attempt(() => call('proc.stop', { id, proc: p.id }))}>Stop</Button>}</div>
-        {log[p.id] !== undefined && <pre tabIndex={0} class="code scroll" aria-label={`Log of ${p.command}`}>{log[p.id]}</pre>}</section>
+        {log[p.id] !== undefined && <pre tabIndex={0} class="code scroll" aria-label={`Log of ${p.command}`}>{log[p.id]}</pre>}</div>
     })}
   </>
 }
@@ -75,28 +71,5 @@ function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number
     <h2>Tools and skills</h2>
     <p class="hint">{s.kit.length ? 'A change applies from your next message.' : s.agent === 'antigravity' ? 'Antigravity loads all the tools and skills you gave it. It has no way for vain to leave some out.' : 'None are installed for this agent and folder.'}</p>
     {s.kit.map((k) => <Switch key={k.id} on={k.on} name={k.name} note={k.why} extra={k.tokens ? `about ${tokens(k.tokens)} tokens` : undefined} flip={() => void attempt(() => call('session.kit', { id: s.id, item: k.id, on: !k.on }))} />)}
-  </>
-}
-
-const MARK = { added: 'New', changed: '', deleted: 'Deleted', renamed: 'Renamed' }
-function Changes({ s }: { s: SessionState }) {
-  const [files, setFiles] = useState<FileDiff[]>(), [message, setMessage] = useState(s.title.replace(/…$/, '')), [sure, setSure] = useState<string>(), [busy, setBusy] = useState(false), [include, setInclude] = useState<string[]>([])
-  useEffect(() => { let on = true; const t = setTimeout(() => void attempt(async () => { const f = await call('session.changes', { id: s.id }); if (on) setFiles(f) }), files ? 400 : 0); return () => { on = false; clearTimeout(t) } }, [s.id, s.snapshot.n, s.committed])
-  const skipped = s.snapshot.skipped ?? [], some = !!files && (files.length > 0 || skipped.length > 0)
-  const c = sessionCode(s), idle = c === 'ready' || c === 'stopped' || c === 'failed'
-  const archive = async (force: boolean) => { setBusy(true); try { await call('session.archive', { id: s.id, force }); toast('Archived. The branch is still in your repository.') } catch (e) { if ((e as { code: string }).code === 'uncommitted') setSure((e as Error).message); else toast((e as Error).message, true) } setBusy(false) }
-  const committed = !!s.committed && !include.length
-  return <>
-    <p class="hint">{files === undefined ? 'Loading' : files.length ? `${plural(files.length, 'file')} changed on ${s.branch}` : 'No files changed yet.'}</p>
-    {files?.map((f) => <details class="file" key={f.path} open={files.length <= 6}><summary><span class="mono">{f.old ? `${f.old} to ` : ''}{f.path}</span>{MARK[f.status] && <span>{MARK[f.status]}</span>}{f.binary ? <span>Binary</span> : <><span class="plus">+{f.plus}</span><span class="minus">-{f.minus}</span></>}</summary>
-      <div class="diff" tabIndex={0} role="region" aria-label={`Changes in ${f.path}`}>{f.hunks.split('\n').slice(0, 800).map((l, i) => <div key={i} class={l[0] === '+' ? 'plus' : l[0] === '-' ? 'minus' : l[0] === '@' ? 'at' : ''}>{l || ' '}</div>)}{(f.cut || f.hunks.split('\n').length > 800) && <div class="at">The rest is not shown. Open the file in your editor.</div>}</div></details>)}
-    {skipped.length > 0 && <fieldset class="skipped"><legend>Left out of the commit</legend><p class="hint">These look like secrets, are over 5 MB, or are Git repositories of their own. Vain cannot restore them. Tick what you want to commit.</p>
-      {skipped.slice(0, 50).map((f) => <label class="option" key={f}><input type="checkbox" disabled={f.endsWith('/')} checked={include.includes(f)} onChange={() => setInclude(include.includes(f) ? include.filter((x) => x !== f) : [...include, f])} /><span class="mono">{f}</span></label>)}{skipped.length > 50 && <p class="hint">And {skipped.length - 50} more.</p>}</fieldset>}
-    {some && !committed && <div class="finish"><input type="text" aria-label="Commit message" value={message} onInput={(e) => setMessage(e.currentTarget.value)} /><Button kind="go" disabled={!idle || busy || !message.trim() || (!files.length && !include.length)} onClick={async () => { setBusy(true); const r = await attempt(() => call('session.commit', { id: s.id, message, include })); setBusy(false); if (r) setInclude([]) }}>Commit</Button></div>}
-    {some && !idle && <p class="hint">You can commit when the agents have finished.</p>}
-    {committed && <div class="card"><h3>Committed to {s.branch}</h3><p>To bring it into {s.baseBranch}, run this in your repository:</p><pre class="code" tabIndex={0}>git merge {s.branch}</pre><div class="acts"><Button kind="line" onClick={() => { void bridge.copy(`git merge ${s.branch}`); toast('Copied.') }}>Copy command</Button></div></div>}
-    <h2>Finish</h2>
-    {sure ? <div class="card need"><p>{sure}</p><div class="acts"><Button kind="line" disabled={busy} onClick={() => void archive(true)}>Archive anyway</Button><Button kind="go" onClick={() => setSure(undefined)}>Keep the session</Button></div></div>
-      : <div class="acts"><Button kind="line" disabled={busy} onClick={() => void archive(false)}>Archive session</Button><span class="hint">Deletes its folder and history. Keeps the branch.</span></div>}
   </>
 }
