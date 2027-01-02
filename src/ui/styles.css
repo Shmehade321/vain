@@ -62,7 +62,7 @@ legend { padding: 0; margin-bottom: 2px; font-weight: 600 }
 .session .name { font-weight: 500 }
 .session .status { font-size: 13px; color: var(--mute) } .session[aria-current] .status, .session:hover .status { color: var(--dim) }
 .ico { flex: none }
-.tile { flex: none; display: inline-grid; place-items: center; overflow: hidden; color: #fff } .tile.claude { background: #c4532d } .tile.antigravity { background: #1a56c4 } .tile svg { display: block }
+.tile { flex: none; display: inline-grid; place-items: center; overflow: hidden; color: #fff } .tile.claude { background: #c4532d } .tile svg { display: block }
 .tag { flex: none; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap }
 .agent .tag { gap: 10px; font-size: 16px }
 .accounts { padding: 10px 0 0 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--dim) }
