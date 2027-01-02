@@ -87,6 +87,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     host.state(agent, 'work', 'Thinking')
     const id = threadOf(agent), t = turns.get(id)
     if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); steered.set(agent, [...(steered.get(agent) ?? []), words]); return } catch { /* the turn just ended, so start a new one */ } }
+    newest.delete(id) // A turn that is still writing down its edits must not report the end of this one.
     const r = await rpc.call('turn/start', { threadId: id, input: text(words), approvalsReviewer: 'user', ...(agent === 'main' && level ? now(level) : {}) })
     if (agent === 'main' && level) model = now(level).model ?? model
     turns.set(id, r.turn.id)
@@ -144,7 +145,10 @@ export function startCodex(o: RunOptions, host: Host): Run {
       if (p.turn.status === 'completed') cut.delete(agent)
       // The turn is over only when its edits are written down, or Undo would miss them. By then a newer turn may have begun, or the person may have stopped it.
       const left = noting.get(agent), quiet = held.has(agent)
-      if (left?.size) void Promise.allSettled(left).then(() => { if (!stopping && !turns.has(p.threadId) && newest.get(p.threadId) === p.turn.id && !stopped.has(agent)) over(agent, p.turn, quiet) })
+      if (left?.size) void Promise.allSettled(left).then((done) => {
+        for (const d of done) if (d.status === 'rejected') console.error('Writing down an edit failed', d.reason)
+        if (!stopping && !turns.has(p.threadId) && newest.get(p.threadId) === p.turn.id && !stopped.has(agent)) over(agent, p.turn, quiet)
+      })
       else over(agent, p.turn, quiet)
     }
   }
