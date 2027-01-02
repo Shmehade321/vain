@@ -41,6 +41,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const refused = new Set<string>()
   /** Finished steps whose file changes vain is still writing down. */
   const noting = new Map<string, Set<Promise<void>>>()
+  /** The newest turn of each thread, also after it has ended. */
+  const newest = new Map<string, string>()
   /** What each subagent runs on, where Codex says so. It may differ from the main agent's model. */
   const models = new Map<string, string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
@@ -113,7 +115,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (!p?.threadId || !main) return
     const agent = agentOf(p.threadId)
     if (agent !== 'main') known(agent)
-    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
+    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); newest.set(p.threadId, p.turn.id); stopped.delete(agent); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
@@ -139,9 +141,9 @@ export function startCodex(o: RunOptions, host: Host): Run {
       turns.delete(p.threadId)
       host.unask(agent)
       if (p.turn.status === 'completed') cut.delete(agent)
-      // The turn is over only when its edits are written down, or Undo would miss them. A new turn may have begun by then.
+      // The turn is over only when its edits are written down, or Undo would miss them. By then a newer turn may have begun, or the person may have stopped it.
       const left = noting.get(agent), quiet = held.has(agent)
-      if (left?.size) void Promise.allSettled(left).then(() => { if (!stopping && !turns.has(p.threadId)) over(agent, p.turn, quiet) })
+      if (left?.size) void Promise.allSettled(left).then(() => { if (!stopping && !turns.has(p.threadId) && newest.get(p.threadId) === p.turn.id && !stopped.has(agent)) over(agent, p.turn, quiet) })
       else over(agent, p.turn, quiet)
     }
   }
