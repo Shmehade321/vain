@@ -16,6 +16,7 @@ import type { Host, Run, RunOptions, Step } from './types.ts'
 /** Long enough that a person can take their time. A shorter limit would let a held agent go on by itself. */
 const FOREVER = 2_000_000
 const WRITES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const REFUSED = 'The person refused this. Do not try it another way; continue without it or explain what you need.'
 type Input = Record<string, unknown>
 /** Claude Code adds the size of the context window to some names. */
 const named = (m: string) => m.replace(/\[.*\]$/, '')
@@ -86,6 +87,7 @@ export async function claudeSkills(program: string, env: Record<string, string>,
 }
 
 export function startClaude(o: RunOptions, host: Host): Run {
+  let auto = o.approvals === 'auto', want: 'ask' | 'auto' = auto ? 'auto' : 'ask'
   const names = new Map<string, string>(), byTool = new Map<string, string>(), working = new Set<string>(['main'])
   const open = new Map<string, { agent: string; step: Step }>()
   const gates = new Map<string, { wait: Promise<void>; open: () => void }>(), notes = new Map<string, string[]>()
@@ -109,7 +111,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const queue: SDKUserMessage[] = []
   let wake = () => {}, closed = false
   async function* input(): AsyncGenerator<SDKUserMessage> { for (;;) { while (queue.length) yield queue.shift()!; if (closed) return; await new Promise<void>((r) => { wake = r }) } }
-  const send = (text: string) => { waiting = true; problem = undefined; queue.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null }); busy('main', 'Thinking'); wake() }
+  const send = (text: string, person = true) => { waiting = true; problem = undefined; queue.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, ...(person ? { origin: { kind: 'human' } } : {}) }); busy('main', 'Thinking'); wake() }
 
   const agentOf = (x: { agent_id?: string }) => x.agent_id ?? 'main'
   function known(id: string, name?: string, parent = 'main') {
@@ -127,6 +129,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   }
   const context = (agent: string) => { const n = notes.get(agent); notes.delete(agent); return n?.length ? `The person you are working for sent this message. It takes priority over your current plan:\n\n${n.join('\n\n')}` : undefined }
 
+  const refused = new Set<string>(), blocked = new Set<string>(), /** Said yes to already, so there is no second question. */ agreed = new Set<string>()
   const before = new Map<string, { path: string; hash: string | null }>()
   const step = (agent: string, id: string, tool: string, i: Input): Step => ({
     agent, id, tool,
@@ -151,10 +154,18 @@ export function startClaude(o: RunOptions, host: Host): Run {
     if (skill && left.has(skill)) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The person left this skill out of the session. Go on without it.' } }
     const v = await host.before(s)
     await gate(agent, signal)
+    if (v.person) refused.add(s.id)
     if (v.deny !== undefined) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: v.deny } }
     if (s.writes) before.set(s.id, { path: s.writes, hash: await hashFile(o.dir, s.writes) })
     const additionalContext = context(agent)
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(v.allow || (s.writes && own(o.dir, s.writes)) ? { permissionDecision: 'allow' as const } : {}), ...(additionalContext ? { additionalContext } : {}) } }
+    let free = v.allow || (!!s.writes && own(o.dir, s.writes))
+    // Files that programs obey stay with the person. In auto mode Claude Code would leave them to its safety check, so vain asks here.
+    if (auto && !free && s.writes && inside(o.dir, s.writes)) {
+      const a = await host.ask({ agent, kind: 'tool', title: 'Change settings that programs obey?', body: reveal(d.text), canAlways: false })
+      if (!a.allow) { if (a.person) refused.add(s.id); return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: a.text || REFUSED } } }
+      free = true; agreed.add(s.id)
+    }
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(free ? { permissionDecision: 'allow' as const } : {}), ...(additionalContext ? { additionalContext } : {}) } }
   }
 
   const post: HookCallback = async (x, _id, { signal }) => {
@@ -184,9 +195,9 @@ export function startClaude(o: RunOptions, host: Host): Run {
     return { hookSpecificOutput: { hookEventName: 'PostToolUse', ...(updated ? { updatedToolOutput: updated } : {}), ...(additionalContext ? { additionalContext } : {}) } }
   }
 
-  const refused = new Set<string>()
   const canUseTool: CanUseTool = async (tool, i, c) => {
     const agent = c.agentID ?? 'main', d = describe(tool, i, o.dir)
+    if (agreed.delete(c.toolUseID)) return { behavior: 'allow', updatedInput: i }
     if (tool === 'AskUserQuestion') {
       const questions = (Array.isArray(i.questions) ? i.questions : []).map((q: Input): Question => ({ question: str(q.question), header: str(q.header), multi: q.multiSelect === true, options: (Array.isArray(q.options) ? q.options : []).map((p: Input) => ({ label: str(p.label), description: str(p.description) })) }))
       const a = await host.ask({ agent, kind: 'question', title: questions[0]?.question ?? 'The agent has a question', body: '', questions, canAlways: false })
@@ -201,11 +212,11 @@ export function startClaude(o: RunOptions, host: Host): Run {
     const suggestions = c.suppressAlwaysAllowRule ? [] : (c.suggestions ?? [])
     const a = await host.ask({
       agent, kind: command ? 'command' : 'tool', title: command ? 'Run this command?' : (c.title ?? `Allow "${d.verb} ${oneLine(d.text, 80)}"?`),
-      body: reveal(command ? str(i.command) : JSON.stringify(i, null, 2)), reason: c.blockedPath && !inside(o.dir, path.resolve(o.dir, c.blockedPath)) ? `It reaches outside the session folder: ${c.blockedPath}` : (str(i.description) || c.description),
+      body: reveal(command ? str(i.command) : JSON.stringify(i, null, 2)), reason: c.blockedPath && !inside(o.dir, path.resolve(o.dir, c.blockedPath)) ? `It reaches outside the session folder: ${c.blockedPath}` : c.autoModeUnchecked ? 'Its safety check did not run for this step, so you decide.' : (auto && c.decisionReason) || str(i.description) || c.description,
       canAlways: suggestions.length > 0, risky: c.defaultToNo,
     })
     if (!a.allow && a.person) refused.add(c.toolUseID)
-    if (!a.allow) return { behavior: 'deny', message: a.text || 'The person refused this. Do not try it another way; continue without it or explain what you need.' }
+    if (!a.allow) return { behavior: 'deny', message: a.text || REFUSED }
     return { behavior: 'allow', updatedInput: i, ...(a.always ? { updatedPermissions: suggestions.map((u): PermissionUpdate => ({ ...u, destination: 'session' })) } : {}) }
   }
 
@@ -218,7 +229,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     systemPrompt: o.bare ?? { type: 'preset', preset: 'claude_code', ...(written ? { append: `The repository's own instructions (CLAUDE.md):\n\n${written}` } : {}) },
     ...(o.bare ? { tools: [], persistSession: false } : {}),
     settingSources: o.trust ? ['user', 'project', 'local'] : ['user'], projectConfigRoot: o.root,
-    additionalDirectories: [o.outputs], permissionMode: 'default', canUseTool,
+    additionalDirectories: [o.outputs], permissionMode: auto ? 'auto' : 'default', askWhenAutoModeCannotCheck: true, canUseTool,
     ...(o.others ? { skills: [...skills.filter((k) => k.on).map((k) => k.name), ...o.others] } : {}),
     settings: { skillOverrides: off, ...(o.bare ? { disableBundledSkills: true } : {}) }, settingsDelivery: 'initialize',
     mcpServers: Object.fromEntries(o.kit.filter((k) => k.kind === 'mcp' && k.on && o.servers[k.id]).map((k) => [k.name, o.servers[k.id]])) as Options['mcpServers'], strictMcpConfig: true, mcpServersDelivery: 'initialize',
@@ -241,6 +252,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const finish = (e: { code?: number | null; signal?: string | null; stderr: string }) => { if (ended || stopping) return; ended = true; closed = true; wake(); for (const g of gates.values()) g.open(); host.ended({ ...e, reported: problem }) }
 
   const q: Query = sdk().query({ prompt: input(), options })
+  const manual = () => { if (!auto) return; auto = false; host.approvals('ask', 'Claude Code does not offer its safety check for this model or account, so vain asks you instead.') }
 
   function assistant(m: Extract<SDKMessage, { type: 'assistant' }>) {
     const agent = m.parent_tool_use_id ? byTool.get(m.parent_tool_use_id) : 'main'
@@ -282,7 +294,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
       if (m.type === 'assistant') { clearTimeout(blank); assistant(m) }
       else if (m.type === 'user' && Array.isArray(m.message.content)) {
         // A refused step never reaches the after-step hook, so close it here.
-        for (const c of m.message.content) if (c.type === 'tool_result') { const w = open.get(c.tool_use_id); if (w) { open.delete(c.tool_use_id); before.delete(c.tool_use_id); host.itemDone(w.agent, c.tool_use_id, { ...(refused.delete(c.tool_use_id) ? { refused: true } : {}), ok: !c.is_error, res: c.is_error ? oneLine(textOf(c.content), 160) : undefined, detail: textOf(c.content).slice(0, 4_000), sent: estimate(textOf(c.content)) }) } }
+        for (const c of m.message.content) if (c.type === 'tool_result') { const w = open.get(c.tool_use_id); if (w) { open.delete(c.tool_use_id); before.delete(c.tool_use_id); host.itemDone(w.agent, c.tool_use_id, { ...(refused.delete(c.tool_use_id) ? { refused: true } : blocked.delete(c.tool_use_id) ? { blocked: true } : {}), ok: !c.is_error, res: c.is_error ? oneLine(textOf(c.content), 160) : undefined, detail: textOf(c.content).slice(0, 4_000), sent: estimate(textOf(c.content)) }) } }
       } else if (m.type === 'rate_limit_event') {
         const r = m.rate_limit_info, what = ({ five_hour: '5-hour limit', seven_day: 'Weekly limit' } as Record<string, string>)[r.rateLimitType ?? ''] ?? 'Plan limit'
         host.limits(what, r.utilization === undefined ? undefined : Math.round(r.utilization <= 1 ? r.utilization * 100 : r.utilization), r.resetsAt ? r.resetsAt * 1000 : undefined)
@@ -302,7 +314,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
         host.state('main', 'done', 'Finished')
         if (!asked) { asked = true; q.getContextUsage().then((c) => { const cost: Record<string, number> = {}; for (const t of c.mcpTools ?? []) cost[`mcp:${t.serverName}`] = (cost[`mcp:${t.serverName}`] ?? 0) + t.tokens; host.costs(cost) }).catch(() => {}) }
       } else if (m.type === 'system') {
-        if (m.subtype === 'init') host.native(m.session_id)
+        if (m.subtype === 'init') { host.native(m.session_id); if (auto && m.permissionMode !== 'auto') manual() }
+        else if (m.subtype === 'permission_denied') { if (auto && m.decision_reason_type !== 'hook' && m.decision_reason_type !== 'permissionPromptTool') { if (open.has(m.tool_use_id)) blocked.add(m.tool_use_id); else host.itemDone(m.agent_id ?? 'main', m.tool_use_id, { blocked: true }) } }
         else if (m.subtype === 'api_retry' && (m.usage_limit || (m.attempt >= 3 && (m.error === 'authentication_failed' || m.error === 'billing_error' || m.error === 'oauth_org_not_allowed')))) {
           // Trying again cannot help here, so say what is wrong now instead of after several minutes.
           problem = { kind: m.usage_limit ? 'rate_limit' : m.error, message: `The provider answered with error ${m.error_status ?? ''}`.trim() + (m.usage_limit ? `. The limit resets at ${new Date(m.usage_limit.resets_at * 1000).toLocaleString()}.` : '') }
@@ -334,8 +347,17 @@ export function startClaude(o: RunOptions, host: Host): Run {
     tell(agent, text) {
       if (agent === 'main') { send(text); return 'now' }
       if (working.has(agent)) { notes.set(agent, [...(notes.get(agent) ?? []), text]); return 'next step' }
-      send(`Pass this message on to the subagent "${names.get(agent) ?? agent}" (agent ID ${agent}), and continue it if it has finished:\n\n${text}`)
+      send(`Pass this message on to the subagent "${names.get(agent) ?? agent}" (agent ID ${agent}), and continue it if it has finished:\n\n${text}`, false)
       return 'main'
+    },
+    approvals(to) {
+      want = to
+      if (to === 'ask') auto = false
+      q.setPermissionMode(to === 'auto' ? 'auto' : 'default').then((r) => {
+        if (stopping || want !== to) return
+        auto = to === 'auto'
+        if (auto && r?.mode && r.mode !== 'auto') manual()
+      }, (e: Error) => { if (stopping || ended || want !== to) return; auto = to === 'auto'; if (auto) manual(); else { auto = true; host.approvals('auto', `Claude Code could not switch to asking: ${oneLine(e.message, 200)}. Stop it if you want to decide yourself.`) } })
     },
     hold(agent) { if (gates.has(agent)) return; let open = () => {}; const wait = new Promise<void>((r) => { open = r }); gates.set(agent, { wait, open }) },
     release(agent, text) { if (text) notes.set(agent, [...(notes.get(agent) ?? []), text]); const g = gates.get(agent); gates.delete(agent); g?.open() },

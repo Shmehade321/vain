@@ -28,9 +28,14 @@ These are few runs on small test projects, made before the last fixes to this ve
 
 Vain can also choose the tools for each task and trim long command output. Both are experimental and off at first: in 16 longer test sessions they saved 0.6% with Claude and 4.5% with Codex, which is within what chance can do. Vain does hold an agent that repeats the same failure three times, and asks you how to go on.
 
+### Working without a question for each step
+
+**Safe auto** lets Claude Code and Codex work without asking you each time. Their own safety checks look at risky steps and block the ones they find too risky, and vain shows what was blocked and why. Choose it when you start a session, or switch it on and off while the session runs. Vain still asks when a check is not available, and before Claude changes files that programs obey, such as `.vscode`. "Ask me first" stays the default. Antigravity does not have it in vain.
+
 ### Known limits
 
 - **The installers are not signed.** macOS and Windows stop them the first time. The README says how to open them. After an update, macOS may also ask whether vain may use your Keychain, where your API keys are. Choose Always Allow.
 - **Antigravity gives vain less control.** It always loads every skill and tool server it has, vain cannot trim its output, it has no sandbox in vain, and refusing a step ends its turn. It starts your tool servers again for each session.
+- **Safe auto is not a guarantee.** The checks are made by Anthropic and OpenAI and can be wrong. Claude Haiku 4.5 has no such check, so vain asks you there.
 - **Undo covers edits, not commands.** It restores files an agent changed with its edit tools, not what its commands did.
 - **Approval is per step, not a wall.** A command you allow can change files anywhere on your computer.

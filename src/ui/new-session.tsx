@@ -44,14 +44,15 @@ export function NewSession() {
   const sorted = useMemo(() => [...chosen].sort((a, b) => Number(b.on) - Number(a.on)), [chosen])
   const out = chosen.filter((k) => !k.on).reduce((n, k) => n + (k.tokens ?? 0), 0), info = app.agents.find((a) => a.kind === agent)
   const recents = [...new Set([folder, ...app.settings.recents].filter(Boolean))]
-  const noSandbox = agent === 'antigravity' || (agent === 'claude' && app.platform === 'win32')
+  const noSandbox = agent === 'antigravity' || (agent === 'claude' && app.platform === 'win32'), noAuto = agent === 'antigravity'
+  const how: Approvals = (approvals === 'sandbox' && noSandbox) || (approvals === 'auto' && noAuto) ? 'ask' : approvals
   const small = app.settings.savings.step && agent !== 'antigravity'
   const mustKey = agent === 'claude' && !!info?.found && !info.hasKey && !info.envKey
   const mustAllow = agent === 'antigravity' && !!repo?.brings[agent].what.length && !trust
   const start = async () => {
     if (!repo || !text.trim() || busy || mustAllow || mustKey) return
     setBusy(true)
-    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: noSandbox ? 'ask' : approvals, setup: { copy, command: command.trim() }, check: check.trim(), kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
+    const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: how, setup: { copy, command: command.trim() }, check: check.trim(), kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
     setBusy(false)
     if (r) { kept.text = ''; set({ view: { at: 'session', id: r.id }, tab: 'Subagents' }) }
   }
@@ -78,8 +79,9 @@ export function NewSession() {
     </section>
     {repo && <details class="opts"><summary>Commands, setup and model</summary>
       <fieldset><legend>When it wants to run a command</legend>
-        <label class="option"><input type="radio" name="ap" checked={approvals === 'ask' || noSandbox} onChange={() => setApprovals('ask')} /><span><b>Ask me first</b> <span class="hint">Edits inside its own copy go ahead. {agent === 'antigravity' ? 'Vain asks even about commands you always allow in Antigravity. What you forbid there stays forbidden.' : 'Your own agent rules still apply.'}</span></span></label>
-        <label class="option"><input type="radio" name="ap" disabled={noSandbox} checked={approvals === 'sandbox' && !noSandbox} onChange={() => setApprovals('sandbox')} /><span><b>Run in {AGENT[agent]}'s sandbox</b> <span class="hint">{agent === 'antigravity' ? 'Antigravity’s sandbox cannot change files in vain’s copy, so vain does not offer it.' : noSandbox ? 'Claude Code has no sandbox on Windows.' : 'It asks only when the sandbox blocks something.'}</span></span></label></fieldset>
+        <label class="option"><input type="radio" name="ap" checked={how === 'ask'} onChange={() => setApprovals('ask')} /><span><b>Ask me first</b> <span class="hint">Edits inside its own copy go ahead. {agent === 'antigravity' ? 'Vain asks even about commands you always allow in Antigravity. What you forbid there stays forbidden.' : 'Your own agent rules still apply.'}</span></span></label>
+        <label class="option"><input type="radio" name="ap" disabled={noAuto} checked={how === 'auto'} onChange={() => setApprovals('auto')} /><span><b>Safe auto</b> <span class="hint">{noAuto ? 'Not available for Antigravity yet. Vain has to ask about each step.' : `${AGENT[agent]} works without asking about each step. Its own safety check looks at risky steps and blocks the dangerous ones, which uses some extra tokens. It can miss things.`}</span></span></label>
+        <label class="option"><input type="radio" name="ap" disabled={noSandbox} checked={how === 'sandbox'} onChange={() => setApprovals('sandbox')} /><span><b>Run in {AGENT[agent]}'s sandbox</b> <span class="hint">{agent === 'antigravity' ? 'Antigravity’s sandbox cannot change files in vain’s copy, so vain does not offer it.' : noSandbox ? 'Claude Code has no sandbox on Windows.' : 'It asks only when the sandbox blocks something.'}</span></span></label></fieldset>
       <label class="field"><span>Setup command</span><input type="text" value={command} placeholder="None" onInput={(e) => setCommand(e.currentTarget.value)} /><span class="hint">Runs once in the new copy, before the agent starts.</span></label>
       {small && <label class="field"><span>Test command</span><input type="text" value={check} placeholder="None" onInput={(e) => setCheck(e.currentTarget.value)} /><span class="hint">Vain runs it, without asking, when the agent says it is finished. It decides whether your own model has to go on. Without one, the session starts on your own model.</span></label>}
       {[...new Set([...repo.setup.copy, ...copy])].map((f) => <label class="option" key={f}><input type="checkbox" checked={copy.includes(f)} onChange={() => setCopy(copy.includes(f) ? copy.filter((x) => x !== f) : [...copy, f])} /><span>Copy <span class="mono">{f}</span> <span class="hint">Git ignores this file, so the copy would not have it.</span></span></label>)}
