@@ -39,7 +39,7 @@ it('takes the suggested way out of a loop', async () => {
 }, 60_000)
 it('starts small, and goes on with the full setting when npm test fails', async () => {
   api.script = (b) => (JSON.stringify(b.messages).includes('it failed') ? (results(b) > 1 ? { text: 'done' } : { tools: [sh(`rm test/bad.test.js; ${write.input.command}`)] }) : results(b) ? { text: 'done' } : { tools: [sh("echo 'throw 1' > test/bad.test.js")] })
-  const r = await go('step'); expect(r).toMatchObject({ pass: true, level: 'up', holds: 0, small: false }); expect(main().map((q: any) => q.output_config.effort)).toEqual(['low', 'low', 'medium', 'medium'])
+  const r = await go('step'); expect(r).toMatchObject({ pass: true, level: 'up', holds: 0, small: false }); expect(main().map((q: any) => q.model)).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-opus-5-6'])
 }, 60_000)
 it('keeps what the second look said, and lets the smaller start answer it', async () => {
   api.script = (b) => { const t = JSON.stringify(b.messages); return t.includes('Another agent says') ? { text: 'The total is wrong' } : t.includes('A reviewer who saw only') || results(b) ? { text: 'done' } : { tools: [write] } }

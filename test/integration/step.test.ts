@@ -132,6 +132,15 @@ it.each([[undefined, {}, 'claude-opus-5-6', 'claude-sonnet-5-6 medium'], ['opus'
   const id = await begin('claude', () => ({ text: 'ok' }), { model }); await finished(id)
   expect(api.reqs.map(how)).toEqual([first]); expect(s(id).level!.full.model).toBe(full)
 }, 60_000)
+it.each([undefined, 'sonnet low'])('moves up to the model that Claude Code uses when none was named, from %s', async (start) => {
+  await open('claude', start); const id = await begin('claude', script('claude')); await finished(id)
+  expect(api.reqs.map((r: any) => r.model)).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-opus-5-6']); expect(checks(id)).toEqual(['Exit code 1', 'Passed'])
+}, 60_000)
+it('reads the model from the settings of the folder, also where the copy has no such file', async () => {
+  await open('claude'); fs.mkdirSync(path.join(w.repo, '.claude'), { recursive: true }); fs.writeFileSync(path.join(w.repo, '.claude/settings.local.json'), JSON.stringify({ model: 'haiku' })); fs.appendFileSync(path.join(w.repo, '.git/info/exclude'), '.claude\n')
+  const id = await begin('claude', () => ({ text: 'ok' }), { trust: m.brings(w.repo).claude.print }); await finished(id)
+  expect(fs.existsSync(path.join(s(id).dir, '.claude'))).toBe(false); expect(api.reqs.map(how)).toEqual(['claude-haiku-5-5 low'])
+}, 60_000)
 it('checks the work of a Codex subagent that finishes after the main agent, and counts it by its own model', async () => {
   await open('codex')
   const id = await begin('codex', (b) => {

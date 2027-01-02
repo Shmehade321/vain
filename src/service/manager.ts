@@ -265,7 +265,7 @@ export class Manager {
     const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(program, env, s.repo) : undefined
     const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined, step = this.step(s)
     // Which model is cheaper depends on the one the person would get, and Claude Code names that only when it is asked.
-    const usual = s.agent === 'claude' && step && !step.level && !step.start && !/^claude-/.test(s.model ?? '') ? await claudeModel(program, billed(env, key), s.dir, this.trusted('claude', s.repo, s.dir), s.model).catch((e) => { console.error('reading the model of Claude Code failed', e); return undefined }) : undefined
+    const usual = s.agent === 'claude' && step && !step.level && !/^claude-/.test(s.model ?? '') ? await claudeModel(program, billed(env, key), s.dir, this.trusted('claude', s.repo, s.dir), s.repo, s.model).catch((e) => { console.error('reading the model of Claude Code failed', e); return undefined }) : undefined
     const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(s.id), program, env: { ...env, VAIN_RUN: randomBytes(6).toString('hex') }, key, model: s.model, usual, step, approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     return { o, found, servers }
   }
