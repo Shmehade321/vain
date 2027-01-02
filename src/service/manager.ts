@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { STEP_LIMITS } from './limits.ts'
-import { AGENT_NAME, AGENTS, type AgentKind, type Ask, type Body, type KitItem, type Stop, type VainEvent } from '../shared/events.ts'
+import { AGENT_NAME, AGENTS, type AgentKind, type Approvals, type Ask, type Body, type KitItem, type Stop, type VainEvent } from '../shared/events.ts'
 import { clip, estimate, oneLine, plain, plural, tokens } from '../shared/format.ts'
 import { type AgentInfo, type FileDiff, type Limits, type NewSession, type Proc, type Push, UserError } from '../shared/protocol.ts'
 import { rung, rungName, type Level } from '../shared/models.ts'
@@ -19,7 +19,7 @@ import { Detector, type Failure } from './detector.ts'
 import { loginEnv, paid, PROGRAM } from './find.ts'
 import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits, unpin } from './git.ts'
 import { handover } from './handover.ts'
-import { inside } from './paths.ts'
+import { inside, obeyed, real } from './paths.ts'
 import { brought, covers } from './trust.ts'
 import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
@@ -45,9 +45,9 @@ interface Live {
   snaps: Snapshots
   detector: Detector
   asks: Map<string, (a: Answer) => void>
-  waits: Map<string, (v: { deny?: string; allow?: boolean }) => void>
+  waits: Map<string, (v: { deny?: string; allow?: boolean; person?: boolean }) => void>
   /** `given` means the program that runs now has it, but has not shown so yet. */
-  unsent: { agent: string; id: string; text: string; given?: boolean }[]
+  unsent: { agent: string; id: string; text: string; given?: boolean; /** Not the person's own words. */ note?: boolean }[]
   bg: Map<string, Bg>
   procs: Proc[]
   born: Map<number, number>
@@ -141,7 +141,7 @@ export class Manager {
       snaps: new Snapshots(s.repo, s.dir, id, path.join(this.store.sessionDir(id), 'git'), s.snapshot.n, s.snapshot.commit, s.base),
     }
     // A message that never reached the agent goes out with the next one.
-    for (const a of s.agents) for (const i of a.items) if (i.unsent) l.unsent.push({ agent: a.id, id: i.id, text: i.text })
+    for (const a of s.agents) for (const i of a.items) if (i.unsent) l.unsent.push({ agent: a.id, id: i.id, text: i.text, note: i.kind === 'note' })
     this.live.set(id, l)
     return l
   }
@@ -304,10 +304,11 @@ export class Manager {
     l.ran = false
     l.run = START[s.agent](o, this.host(id, turn))
     for (const u of l.unsent) u.given = false
-    l.run.send(this.waiting(l) || CONTINUE)
+    const w = this.waiting(l)
+    l.run.send(w.text || CONTINUE, w.person)
   }
   /** What the main agent has not been given yet. From here on it counts as given. */
-  private waiting(l: Live) { const w = l.unsent.filter((u) => u.agent === 'main' && !u.given); for (const u of w) u.given = true; return w.map((u) => u.text).join('\n\n') }
+  private waiting(l: Live) { const w = l.unsent.filter((u) => u.agent === 'main' && !u.given); for (const u of w) u.given = true; return { text: w.map((u) => u.text).join('\n\n'), person: w.length > 0 && w.every((u) => !u.note) } }
   private note(id: string, text: string) { this.emit(id, { type: 'item', agent: 'main', item: { id: `n-${randomBytes(5).toString('hex')}`, kind: 'note', cat: 'chat', end: Date.now(), text } }) }
 
   private host(id: string, turn: number): Host {
@@ -362,6 +363,7 @@ export class Manager {
       limits: (text, percent, resets) => { const agent = this.state(id).agent; this.setLimits({ agent, text, percent, resets }) },
       costs: (c) => { this.costs = { ...this.costs, ...c }; this.store.writeJson('costs.json', this.costs) },
       lostHold: (agent) => { if (!mine()) return; void this.stopAgent(id, agent); this.emit(id, { type: 'item', agent, item: { id: `lost-${Date.now()}`, kind: 'note', text: 'The hold on this agent was cut short, so vain stopped it instead of letting it go on.', cat: 'chat' } }) },
+      approvals: (now, why) => { if (!mine()) return; emit({ type: 'approvals', approvals: now }); this.note(id, why) },
       pid: (pid) => { l.pid = pid; void this.poll() },
       ended: (e) => { if (mine()) void this.ended(id, e) },
     }
@@ -369,11 +371,13 @@ export class Manager {
 
   private actions(id: string, agent: string): Stop['actions'] { return ['redirect', 'continue', ...(this.agent(id, agent).edits.length ? (['undo'] as const) : [])] }
 
-  private async before(id: string, step: Step): Promise<{ deny?: string; allow?: boolean }> {
+  private async before(id: string, step: Step): Promise<{ deny?: string; allow?: boolean; person?: boolean }> {
     const s = this.state(id)
     if (!step.writes || inside(s.dir, step.writes)) return {}
     // Claude Code lets these through by itself. Antigravity asks about them, because vain makes it ask about everything.
     if (this.agentOwnFolder(await loginEnv(), step.writes)) return { allow: s.agent === 'antigravity' }
+    // In Safe auto the agent's own check judges this step like a command that writes there. Files that programs obey stay with the person.
+    if (s.approvals === 'auto' && !obeyed(real(step.writes))) return {}
     this.holdFor(id, step.agent, {
       cause: 'outside', head: 'Wants to change a file outside its folder', text: 'The file is not part of this session, so vain held the step before it happened. Nothing was changed.',
       proof: [{ a: 'File', b: step.writes }, { a: 'Session folder', b: s.dir }], actions: ['redirect', 'continue'],
@@ -500,7 +504,8 @@ export class Manager {
     this.note(id, `A second look by ${rungName(s.level!.full, 'your own model')} found something, so ${rungName(s.level!.small)} checks it.`)
     this.say(l, 'main', found(wrong), 'note')
     if (!l.run) return this.begin(id)
-    l.run.send(this.waiting(l))
+    const w = this.waiting(l)
+    l.run.send(w.text, w.person)
   }
   /** Goes on with the person's own model and effort. The same conversation continues. */
   async up(id: string, words?: string, why = 'You asked for it') {
@@ -571,7 +576,7 @@ export class Manager {
 
   private say(l: Live, agent: string, text: string, kind: 'user' | 'note' = 'user') {
     const item = `u-${randomBytes(5).toString('hex')}`
-    l.unsent.push({ agent, id: item, text })
+    l.unsent.push({ agent, id: item, text, note: kind === 'note' })
     this.emit(l.id, { type: 'item', agent, item: { id: item, kind, text, cat: 'chat', sent: estimate(text), end: Date.now(), unsent: true } })
     return item
   }
@@ -590,7 +595,7 @@ export class Manager {
       if (l.paused) return { how: 'paused' }
       const others = this.state(id).agents.some((x) => x.parent && x.code === 'work')
       if (!l.run || (l.kitDirty && a.code !== 'work' && !others)) await this.guard(id, () => this.begin(id))
-      else { const w = this.waiting(l); if (w) l.run.send(w) }
+      else { const w = this.waiting(l); if (w.text) l.run.send(w.text, w.person) }
       return { how: 'Sent' }
     }
     if (!l.run || agent.startsWith('look-')) throw new UserError(`${a.name} ${l.run ? 'takes no messages' : 'is not running'}. Send the message to the main agent instead.`, 'norun')
@@ -598,6 +603,17 @@ export class Manager {
     l.unsent = l.unsent.filter((u) => u.id !== item)
     this.emit(id, { type: 'itemDone', agent, id: item, patch: { unsent: false, res: how === 'next step' ? 'Arrives after its current step' : how === 'main' ? 'Sent through the main agent' : undefined } })
     return { how }
+  }
+
+  /** Takes effect at once in Claude Code, and in Codex from its next turn on. An open question stays open. */
+  setApprovals(id: string, to: Approvals) {
+    const l = this.at(id), s = this.state(id)
+    if (to !== 'ask' && to !== 'auto') throw new UserError('Choose between asking every time and safe auto.', 'approvals')
+    if (s.agent === 'antigravity') throw new UserError('Safe auto is not available for Antigravity yet.', 'approvals')
+    if (s.approvals === 'sandbox') throw new UserError('This session runs its commands in a sandbox. Start a new one to change that.', 'approvals')
+    if (s.approvals === to) return
+    this.emit(id, { type: 'approvals', approvals: to })
+    l.run?.approvals?.(to)
   }
 
   pause(id: string) {
@@ -612,8 +628,8 @@ export class Manager {
     this.goOn(l)
     for (const a of this.state(id).agents) if (a.code === 'paused') { this.emit(id, { type: 'agentState', agent: a.id, code: 'work', now: 'Continuing' }); l.run?.release(a.id) }
     if (idle) l.run?.release('main')
-    const waiting = l.run ? this.waiting(l) : ''
-    if (waiting) l.run?.send(waiting)
+    const w = l.run && this.waiting(l)
+    if (w?.text) l.run?.send(w.text, w.person)
   }
   private goOn(l: Live) { l.paused = false; for (const f of l.resumed.splice(0)) f() }
   /** Opens what would otherwise stay shut: a hold that outlived its turn, or a pause with nobody left to pause. */
@@ -663,7 +679,7 @@ export class Manager {
       l.waits.delete(agent); l.detector.reset(agent)
       this.emit(id, { type: 'cleared', agent, how: action === 'redirect' ? 'Redirected by you' : 'Continuing' })
       if (action === 'redirect') this.emit(id, { type: 'item', agent, item: { id: `u-${randomBytes(5).toString('hex')}`, kind: 'user', text: words!, cat: 'chat', sent: estimate(words!), end: Date.now() } })
-      if (wait) wait(action === 'redirect' ? { deny: `The person stopped this step and said: ${words}` } : { allow: true })
+      if (wait) wait(action === 'redirect' ? { deny: `The person stopped this step and said: ${words}`, person: true } : { allow: true })
       else l.run?.release(agent, action === 'redirect' ? words : undefined)
       return {}
     }

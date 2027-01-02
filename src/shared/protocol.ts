@@ -3,7 +3,7 @@ import type { Choice } from './picker.ts'
 import type { SessionState } from './state.ts'
 import type { Settings } from './settings.ts'
 
-export const PROTOCOL = 5
+export const PROTOCOL = 6
 
 export interface Proc { id: string; session: string; command: string; state: 'running' | 'exited'; ok?: boolean; since: number; until?: number; cpu?: number; memory?: number; hasLog: boolean; /** A helper is a program the agent started for itself. */ kind: 'command' | 'server' | 'helper' }
 export interface AgentInfo { kind: AgentKind; found: boolean; path?: string; version?: string; tooOld?: string; signedIn?: boolean; account?: string; envKey: boolean; error?: string; hasKey: boolean }
@@ -25,6 +25,7 @@ export interface Methods {
   'session.archive': (p: { id: string; force?: boolean }) => null
   'session.changes': (p: { id: string }) => FileDiff[]
   'session.kit': (p: { id: string; item: string; on: boolean }) => null
+  'session.approvals': (p: { id: string; approvals: Approvals }) => null
   /** Goes on with the person's own model. */
   'session.up': (p: { id: string }) => null
   'session.handover': (p: { id: string }) => { text: string }

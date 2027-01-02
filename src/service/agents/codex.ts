@@ -34,11 +34,16 @@ export function inCopy(file: string, root: string, dir: string): string {
 
 export function startCodex(o: RunOptions, host: Host): Run {
   let main = '', stopping = false, ended = false, level = o.step?.level, model = o.model ?? ''
+  let mode = o.approvals
+  /** Always named, because Codex otherwise lets its own reviewer decide for many accounts, also where vain says that the person is asked. */
+  const rules = () => ({ approvalPolicy: mode === 'ask' ? 'untrusted' : 'on-request', approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user' })
   const by = new Map(Object.entries(o.used).map(([a, u]) => [a, { ...u.by }]))
   /** What the main agent runs on from its next turn. Codex keeps the last choice, so both sides are always named. */
   const now = (l: Level) => (l.up ? l.full : { ...l.full, ...l.small })
   const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
   const refused = new Set<string>()
+  /** What its safety check said no to, with the reason, and the last no in each running turn. */
+  const blocked = new Map<string, string>(), no = new Map<string, string>()
   /** Finished steps whose file changes vain is still writing down. */
   const noting = new Map<string, Set<Promise<void>>>()
   /** The newest turn of each thread, also after it has ended. */
@@ -67,10 +72,11 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
   const ready = (async () => {
     await rpc.hello()
-    // Codex otherwise lets its own reviewer decide for many accounts, where vain says that the person is asked.
-    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
+    // Codex otherwise lets its own reviewer decide for many accounts, so each call names who decides.
+    const base = { cwd: o.dir, ...rules(), sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
     main = r.thread.id; model = r.model ?? model
+    if (mode === 'auto' && r.approvalsReviewer !== 'auto_review') { mode = 'ask'; host.approvals('ask', 'Codex does not offer its safety check here, so vain asks you instead.') }
     if (o.step && !level) {
       const small = o.step.start ?? smaller('codex', model)
       // Not every plan has every model.
@@ -88,7 +94,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     const id = threadOf(agent), t = turns.get(id)
     if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); steered.set(agent, [...(steered.get(agent) ?? []), words]); return } catch { /* the turn just ended, so start a new one */ } }
     newest.delete(id) // A turn that is still writing down its edits must not report the end of this one.
-    const r = await rpc.call('turn/start', { threadId: id, input: text(words), approvalsReviewer: 'user', ...(agent === 'main' && level ? now(level) : {}) })
+    const r = await rpc.call('turn/start', { threadId: id, input: text(words), ...rules(), ...(agent === 'main' && level ? now(level) : {}) })
     if (agent === 'main' && level) model = now(level).model ?? model
     turns.set(id, r.turn.id)
     if (agent === 'main') host.received(words)
@@ -117,7 +123,14 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (!p?.threadId || !main) return
     const agent = agentOf(p.threadId)
     if (agent !== 'main') known(agent)
-    if (m === 'turn/started') { turns.set(p.threadId, p.turn.id); newest.set(p.threadId, p.turn.id); stopped.delete(agent); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
+    if (m === 'item/autoApprovalReview/started') host.now(agent, 'Its safety check looks at this step')
+    else if (m === 'item/autoApprovalReview/completed') {
+      if (p.review.status === 'approved') { no.delete(p.threadId); return }
+      const why = oneLine(p.review.rationale ?? (p.review.status === 'timedOut' ? 'The safety check took too long' : 'The safety check gave no answer'), 400)
+      no.set(p.threadId, why)
+      if (p.targetItemId) blocked.set(p.targetItemId, why)
+      else host.item(agent, { id: `blocked-${p.reviewId}`, kind: 'note', text: `Codex's safety check blocked ${p.action?.type === 'networkAccess' ? `a connection to ${reveal(oneLine(String(p.action.host), 200))}` : 'a step'}: ${why}`, cat: 'chat', end: Date.now() })
+    } else if (m === 'turn/started') { no.delete(p.threadId); turns.set(p.threadId, p.turn.id); newest.set(p.threadId, p.turn.id); stopped.delete(agent); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
@@ -157,7 +170,12 @@ export function startCodex(o: RunOptions, host: Host): Run {
     else if (turn.status === 'failed') {
       const e = turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
       if (agent === 'main') finish({ stderr: '', reported }); else host.state(agent, 'failed', oneLine(reported.message, 160))
-    } else if (!quiet) host.state(agent, 'stopped', 'Stopped')
+    } else if (!quiet) {
+      // Codex ends the turn by itself after several blocked steps in a row.
+      const why = stopped.has(agent) ? undefined : no.get(threadOf(agent))
+      if (why && agent === 'main') finish({ stderr: '', reported: { kind: 'blocked', message: why } })
+      else host.state(agent, 'stopped', why ? 'Stopped after its safety check blocked several steps' : 'Stopped')
+    }
   }
 
   async function completed(agent: string, p: any) {
@@ -176,6 +194,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (i.agentThreadId && i.model) models.set(i.agentThreadId, i.model)
     if (!step) return
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
+    const why = blocked.get(i.id)
+    if (why !== undefined) { blocked.delete(i.id); host.itemDone(agent, i.id, { ok: false, blocked: true, detail: why }); return }
     if (i.status === 'declined') { host.itemDone(agent, i.id, refused.delete(i.id) ? { ok: false, refused: true } : { ok: false, unrun: true, res: 'Stopped before it ran' }); return }
     if (i.type === 'fileChange' && i.status === 'completed') for (const c of i.changes) {
       const file = path.relative(o.dir, path.resolve(o.dir, c.path))
@@ -239,6 +259,14 @@ export function startCodex(o: RunOptions, host: Host): Run {
   return {
     send: (t) => go('main', t),
     tell(agent, t) { go(agent, t); return 'now' },
+    approvals(to) {
+      mode = to
+      void ready.then(async () => {
+        await rpc.call('thread/settings/update', { threadId: main, ...rules() })
+        // The rest of a running turn keeps its rules, but who decides can change at once.
+        for (const [threadId, turnId] of turns) await rpc.call('turn/settings/update', { threadId, turnId, approvalsReviewer: rules().approvalsReviewer }).catch(() => {})
+      }).catch((e: Error) => { if (!stopping && !ended) console.error('switching the approvals of Codex failed', e) })
+    },
     hold(agent) { held.add(agent); host.unask(agent); void ready.then(() => { const t = threadOf(agent); if (held.has(agent) && turns.has(t)) { cut.add(agent); void interrupt(t) } }).catch(() => {}) },
     release(agent, t) {
       if (!held.delete(agent)) return

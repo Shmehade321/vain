@@ -33,8 +33,8 @@ export interface Host {
   native(id: string): void
   /** The agent has these words, or everything handed to it so far. */
   received(text?: string): void
-  /** Runs before a step. The person may refuse it, or allow it without a second question. */
-  before(step: Step): Promise<{ deny?: string; allow?: boolean }>
+  /** Runs before a step. The person may refuse it, or allow it without a second question. `person` marks their own no. */
+  before(step: Step): Promise<{ deny?: string; allow?: boolean; person?: boolean }>
   /** Runs after a step. */
   after(step: Step, outcome: Outcome): Promise<void>
   edited(agent: string, path: string, before: string | null, after: string | null): void
@@ -50,6 +50,8 @@ export interface Host {
   costs(costs: Record<string, number>): void
   /** The program ended without being asked to. */
   ended(e: Omit<Ended, 'agent' | 'lastCommand' | 'memory'>): void
+  /** The agent program does not follow the chosen way of approving, and uses this one. */
+  approvals(now: Approvals, why: string): void
   /** A hold was cut short by the agent program. */
   lostHold(agent: string): void
   pid(pid: number): void
@@ -82,7 +84,10 @@ export interface RunOptions {
 }
 
 export interface Run {
-  send(text: string): void
+  /** `person` is false when the words are not the person's own. A safety check must not take them for a yes. */
+  send(text: string, person?: boolean): void
+  /** Switches between asking the person and the agent's own safety check. Missing where there is no such check. */
+  approvals?(to: 'ask' | 'auto'): void
   /** Gives words to a subagent. Says how they will get there. */
   tell(agent: string, text: string): 'now' | 'next step' | 'main'
   hold(agent: string): void

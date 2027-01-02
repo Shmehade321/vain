@@ -164,6 +164,7 @@ header h2 { flex: 0 1 auto; min-width: 80px; font-size: 15px; font-weight: 600; 
 .composer:focus-within { border-color: var(--live); box-shadow: 0 0 0 1px var(--live) }
 .composer textarea { display: block; width: 100%; border: 0; outline: 0; padding: 0; background: transparent; resize: none; font-size: 15px; line-height: 1.5; field-sizing: content; min-height: 24px; max-height: 180px }
 .composer .foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--mute) }
+.composer .mode { margin-left: -10px; padding: 0 10px; gap: 6px; font-weight: 500 } .composer .mode + .loaded { margin-left: -8px }
 .composer .loaded { margin-left: -10px; padding: 0 10px; font-weight: 400; color: var(--mute) } .composer .loaded:hover { color: var(--ink) }
 .composer .send { width: 34px; height: 34px; padding: 0; border-radius: 10px }
 

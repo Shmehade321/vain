@@ -22,7 +22,7 @@ export const Folder = () => <Line size={13} d="M2 4.5V12.5h12V5.5H8L6.5 3.5H2z" 
 export const Branch = () => <Line size={13} d="M4.5 5.5v5M4.5 5.5a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM4.5 13.9a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM11.5 6.9a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM11.5 6.9c0 2.3-3 2.1-7 3.6" />
 
 /** The chrome of the window: open a part of the screen, or close it. */
-export const Sign = { plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', details: 'M2 3h12v10H2zM10 3v10', changes: 'M8 2.5v7M4.5 6h7M4.5 13h7', fold: 'M6 3.5L10.5 8 6 12.5' } as const
+export const Sign = { plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', details: 'M2 3h12v10H2zM10 3v10', changes: 'M8 2.5v7M4.5 6h7M4.5 13h7', fold: 'M6 3.5L10.5 8 6 12.5', shield: 'M8 2l5 2v4c0 3-2 5-5 6.2C5 13 3 11 3 8V4zM5.8 8l1.6 1.6 2.9-3', hand: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.5 6v4M9.5 6v4' } as const
 export const Icon = ({ n, size = 15 }: { n: keyof typeof Sign; size?: number }) => <Line d={Sign[n]} size={size} />
 
 /**

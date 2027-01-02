@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { AgentKind, Item } from '../shared/events.ts'
 import { clock, tokens } from '../shared/format.ts'
 import type { AgentState } from '../shared/state.ts'
-import { runs, SUB, summary } from '../shared/view.ts'
+import { runs, skipped, SUB, summary, verbOf } from '../shared/view.ts'
 import { agentGlyph, Button, COL, Glyph, INK, Markdown, Mark } from './bits.tsx'
 import { AgentIcon, Icon, StepIcon } from './icons.tsx'
 import { AGENT, attempt, call, set } from './store.ts'
@@ -16,13 +16,12 @@ const Step = memo(({ session, agent, i, open, toggle, wait }: { wait: boolean; s
   useEffect(() => { if (open && i.detail === undefined && i.end !== undefined && got === undefined) void attempt(async () => setGot((await call('item.detail', { id: session, agent, item: i.id })).text)) }, [open, i.end])
   useEffect(() => { if (open && full && text === undefined) void attempt(async () => setText((await call('item.output', { id: session, item: i.id })).text)) }, [open, full])
   const detail = i.detail ?? got
-  const not = i.refused || i.unrun
-  const verb = not && i.verb === 'Ran' ? 'Did not run' : wait && i.verb === 'Ran' ? 'Wants to run' : (i.verb ?? '')
+  const not = skipped(i), verb = verbOf(i, wait)
   return <div class={`step ${open ? 'open' : ''} ${i.ok === false && !not ? 'failed' : ''}`} data-item={i.id}>
     <button type="button" aria-expanded={open} onClick={() => toggle(i.id)}>
       <span class="what" style={{ color: i.ok === false && !not ? 'var(--bad)' : COL[i.cat] }}><StepIcon verb={i.verb ?? ''} /></span>
       <span class="verb">{verb}</span><span class="text">{i.text}</span>
-      <span class={`res ${i.ok === false && !not ? 'bad' : ''}`}>{not ? (i.refused ? 'Refused by you' : i.res) : i.ok === false ? `Failed${i.res && i.res !== 'Failed' ? `: ${i.res}` : ''}` : i.end === undefined ? (wait ? 'Waiting for you' : 'Running') : i.res}</span>
+      <span class={`res ${i.ok === false && !not ? 'bad' : ''}`}>{not ? (i.refused ? 'Refused by you' : i.blocked ? 'Blocked by the safety check' : i.res) : i.ok === false ? `Failed${i.res && i.res !== 'Failed' ? `: ${i.res}` : ''}` : i.end === undefined ? (wait ? 'Waiting for you' : 'Running') : i.res}</span>
     </button>
     {open && <div class="more">
       {i.text.length > 80 && <pre tabIndex={0} class="code scroll" aria-label="Complete command">{i.text}</pre>}

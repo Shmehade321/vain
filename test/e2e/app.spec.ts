@@ -54,6 +54,15 @@ test('questions, approvals and plans', async () => {
   await expect(p.getByText('I will vendor it instead')).toBeVisible(); expect(JSON.stringify(r.api.reqs.at(-1).messages)).toContain('Vendor the client instead')
 })
 
+test('safe auto, chosen at the start and switched off in the session', async () => {
+  const steps: Reply[] = [{ tools: [sh('touch made')] }, { text: 'Made it.' }, { tools: [sh('touch ../outside')] }]
+  r = await rig('auto', (b) => steps[results(b) + Number(JSON.stringify(b.messages).includes('Now the other'))] ?? { text: 'ok' }); await size(1440, 900); const p = r.page
+  await p.getByLabel('Task', { exact: true }).fill('Make a file'); await p.getByLabel('When it wants to run a command').selectOption('auto'); await both(p); await shot('17-safe-auto-new')
+  await p.getByRole('button', { name: 'Start session' }).click(); await expect(p.getByText('Made it.')).toBeVisible({ timeout: 30_000 }); expect(fs.existsSync(path.join(newest(r.w), 'made'))).toBe(true)
+  const shield = p.getByRole('button', { name: 'Safe auto' }); await expect(shield).toHaveAttribute('aria-pressed', 'true'); await both(p); await shot('18-safe-auto-session'); await shield.click()
+  await expect(p.getByRole('button', { name: 'Ask every time' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
+})
+
 test('an Antigravity session, with settings of the repository', async () => {
   const has = (b: any, t: string) => JSON.stringify(b.contents).includes(t), at = (f: string) => path.join(newest(r.w), f)
   const api = await gemini((b) => (has(b, 'List every use') && !has(b, 'Move the cart')
@@ -68,7 +77,7 @@ test('an Antigravity session, with settings of the repository', async () => {
     }, { GOOGLE_GEMINI_BASE_URL: api.url, GEMINI_API_KEY: 'k-local-test-0001' })
     await size(1440, 900); const p = r.page, start = p.getByRole('button', { name: 'Start session' })
     await p.getByRole('button', { name: 'Antigravity' }).click(); await p.getByLabel('Task', { exact: true }).fill('Move the cart to the new prices'); await expect(p.getByText('This repository brings its own Antigravity settings')).toBeVisible(); await expect(p.getByText('commands that run by themselves')).toBeVisible()
-    await expect(start).toBeDisabled(); await both(p); await shot('13-antigravity-new'); await p.getByRole('checkbox', { name: /Allow them/ }).check(); await p.getByText('Commands, setup and model').click(); await expect(p.getByRole('radio', { name: /sandbox/ })).toBeDisabled(); await start.click()
+    await expect(start).toBeDisabled(); await both(p); await shot('13-antigravity-new'); await p.getByRole('checkbox', { name: /Allow them/ }).check(); for (const n of [/Safe auto/, /sandbox/]) await expect(p.getByRole('option', { name: n })).toBeDisabled(); await start.click()
     await expect(p.getByLabel('What it wants to run')).toHaveText('git grep -n total', { timeout: 20_000 }); await both(p); await shot('14-antigravity-approval'); await expect(p.getByRole('button', { name: 'Allow once' })).toBeEnabled(); await p.getByRole('button', { name: 'Allow once' }).click()
     await expect(p.getByText('counts the second item twice')).toBeVisible({ timeout: 20_000 }); await expect(p.locator('header .tag')).toContainText('Antigravity'); await open('Changes'); await expect(p.getByText('a + b * 2').first()).toBeVisible(); await both(p); await shot('15-antigravity-done')
     await p.getByRole('button', { name: 'Use light theme' }).click(); await shot('16-antigravity-light')

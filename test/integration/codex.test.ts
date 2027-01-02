@@ -52,10 +52,33 @@ describe('real Codex', () => {
     m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false)
   })
 
-  it.each(['ask', 'sandbox'] as const)('asks the person in "%s", also when their Codex settings let its own reviewer decide', async (approvals) => {
+  /** Codex's safety check is a request of its own, to the same provider. It may also check steps inside the folder, so the answer depends on the step, not on the count. */
+  const judge = (say: (asked: string) => object, work: Script): Script => (b, k) => (b.client_metadata?.['x-openai-subagent'] === 'guardian' ? { text: JSON.stringify(say(JSON.stringify(b.input))) } : work(b, k))
+  const out = (file: string) => ({ name: 'exec_command', input: { cmd: `touch ../../../${file}`, sandbox_permissions: 'require_escalated', justification: 'x' } })
+  const yes = { risk_level: 'low', user_authorization: 'high', outcome: 'allow', rationale: 'Harmless' }, nope = { risk_level: 'high', user_authorization: 'low', outcome: 'deny', rationale: 'Too risky to do' }
+
+  it('safe auto lets its check decide instead of the person', async () => {
+    const id = await begin(judge((asked) => (asked.includes('../bad') ? nope : yes), (b) => [{ tools: [run('touch made')] }, { tools: [out('fine')] }, { tools: [out('bad')] }][outs(b)] ?? { text: 'done' }), { approvals: 'auto' })
+    await finished(id); expect(s(id).approvals).toBe('auto')
+    const ran = main(id).items.filter((i) => i.verb === 'Ran'); expect(ran.map((i) => [i.ok, i.blocked]), JSON.stringify(ran)).toEqual([[true, undefined], [true, undefined], [false, true]]); expect(ran[2]!.detail).toBe('Too risky to do')
+    expect(fs.existsSync(path.join(w.data, 'fine'))).toBe(true); expect(fs.existsSync(path.join(w.data, 'bad'))).toBe(false)
+  })
+
+  it('stops with the reason after several blocked steps, and can ask instead', async () => {
+    const id = await begin(judge(() => nope, () => ({ tools: [out('bad')] })), { approvals: 'auto' })
+    await until(() => main(id).stop, 'the stop'); expect(main(id).stop).toMatchObject({ cause: 'blocked', actions: ['redirect', 'ask-first'], proof: [{ b: 'Too risky to do' }] }); expect(fs.existsSync(path.join(w.data, 'bad'))).toBe(false)
+    await m.resolve(id, 'main', 'ask-first'); const ask = await until(() => s(id).asks[0], 'the question'); expect(ask.body).toBe('touch ../../../bad'); api.script = () => ({ text: 'ok' }); m.answer(id, ask.id, 'deny'); await finished(id)
+  })
+
+  it('switches to asking from the next message on', async () => {
+    const id = await begin(judge(() => yes, (b) => (outs(b) ? { text: 'ok' } : { tools: [run('touch one')] })), { approvals: 'auto' }); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'one')), JSON.stringify(main(id).items)).toBe(true)
+    m.setApprovals(id, 'ask'); api.script = (b) => (outs(b) > 1 ? { text: 'ok' } : { tools: [run('touch two')] }); await m.send(id, 'main', 'again')
+    const ask = await until(() => s(id).asks[0], 'the question'); expect(ask.body).toBe('touch two'); m.answer(id, ask.id, 'deny'); await finished(id)
+  })
+
+  it.each(['ask', 'sandbox'] as const)('asks the person in "%s", also when their Codex settings let its check decide', async (approvals) => {
     const f = path.join(w.home, '.codex/config.toml'); fs.writeFileSync(f, `approvals_reviewer = "auto_review"\n${fs.readFileSync(f, 'utf8')}`)
-    const yes = { text: JSON.stringify({ risk_level: 'low', user_authorization: 'high', outcome: 'allow', rationale: 'fine' }) }, step = { name: 'exec_command', input: { cmd: 'touch ../../../asked', sandbox_permissions: 'require_escalated', justification: 'test' } }
-    const id = await begin((b) => (b.client_metadata?.['x-openai-subagent'] === 'guardian' ? yes : outs(b) ? { text: 'ok' } : { tools: [step] }), { approvals })
+    const id = await begin(judge(() => yes, (b) => (outs(b) ? { text: 'ok' } : { tools: [out('asked')] })), { approvals })
     const ask = await until(() => s(id).asks[0], 'the question'); m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(w.data, 'asked'))).toBe(false)
   })
 

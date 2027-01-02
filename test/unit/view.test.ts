@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Item } from '../../src/shared/events.ts'
-import { lines, runs, summary } from '../../src/shared/view.ts'
+import { verbOf, lines, runs, summary } from '../../src/shared/view.ts'
 
 let n = 0
 const step = (verb: string, more: Partial<Item> = {}): Item => ({ id: String(++n), kind: 'tool', t: 0, end: 1, verb, text: 'x', cat: 'files', ...more })
@@ -17,7 +17,14 @@ test('runs keep messages, running steps, lone steps and subagents apart', () => 
   expect(shape([say(), step('Read'), step('Ran'), live])).toEqual(['say', 2, 'tool'])
   expect(shape([say(), lone, say()])).toEqual(['say', 'tool', 'say'])
   expect(shape([step('Read'), step('Started subagent'), step('Started subagent', { end: undefined }), step('Read'), step('Ran')])).toEqual(['tool', 2, 2])
+  expect(shape([step('Read'), step('Ran', { blocked: true }), step('Read'), step('Ran')])).toEqual(['tool', 'tool', 2])
   expect(shape([step('Started subagent')])).toEqual([1])
+})
+
+test('a step that was not carried out does not claim to be', () => {
+  expect([step('Wrote', { refused: true }), step('Ran', { blocked: true }), step('Edited', { unrun: true }), step('Wrote')].map((i) => verbOf(i))).toEqual(['Did not write', 'Did not run', 'Did not edit', 'Wrote'])
+  expect(verbOf(step('Edited', { end: undefined }), true)).toBe('Wants to edit')
+  expect(runs([step('Read'), step('Wrote', { refused: true }), step('Read')])).toHaveLength(3)
 })
 
 test('lines of a patch get the number they have in the file', () => {

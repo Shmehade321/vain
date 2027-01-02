@@ -3,6 +3,14 @@ import { plural } from './format.ts'
 
 /** How the window tells things. Kept apart from the window so it can be tested alone. */
 export const SUB = 'Started subagent'
+/** True for a step that ended without being carried out. */
+export const skipped = (i: Item): boolean => !!(i.refused || i.blocked || i.unrun)
+const DO: Record<string, string> = { Ran: 'run', Wrote: 'write', Edited: 'edit', Opened: 'open' }
+/** The verb of a step, which must not claim something that has not happened. */
+export function verbOf(i: Item, wait = false): string {
+  const d = DO[i.verb ?? '']
+  return d && skipped(i) ? `Did not ${d}` : d && wait && i.end === undefined ? `Wants to ${d}` : (i.verb ?? '')
+}
 const count = (l: Item[], r: RegExp) => l.filter((i) => r.test(i.verb ?? '')).length
 /** Says in one line what a run of steps did, such as "Read 2 files, ran 3 commands". */
 export function summary(l: Item[]): string {
@@ -10,11 +18,11 @@ export function summary(l: Item[]): string {
   const t = [read && `read ${plural(read, 'file')}`, looked && `searched ${looked === 1 ? 'once' : `${looked} times`}`, wrote && `made ${plural(wrote, 'edit')}`, ran && `ran ${plural(ran, 'command')}`, rest && `took ${plural(rest, read + wrote + ran + looked ? 'other step' : 'step')}`].filter(Boolean).join(', ')
   return t[0]!.toUpperCase() + t.slice(1)
 }
-/** Puts the steps between two messages together. The running step stays on its own, and so does one that stands alone. */
+/** Puts the steps between two messages together. The running step stays on its own, and so do one that never ran and one that stands alone. */
 export function runs(items: Item[]): (Item | Item[])[] {
   const out: (Item | Item[])[] = []
   for (const i of items) {
-    const last = out.at(-1), fold = i.kind === 'tool' && i.end !== undefined && i.verb !== SUB
+    const last = out.at(-1), fold = i.kind === 'tool' && i.end !== undefined && !skipped(i) && i.verb !== SUB
     if (i.verb === SUB) { if (Array.isArray(last) && last[0]!.verb === SUB) last.push(i); else out.push([i]) }
     else if (fold && Array.isArray(last) && last[0]!.verb !== SUB) last.push(i)
     else out.push(fold ? [i] : i)
