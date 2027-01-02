@@ -168,7 +168,7 @@ describe('real Claude Code', () => {
 
   it('safe auto leaves files that programs obey to the person, with a single question', async () => {
     const id = await auto(['/.vscode/tasks.json', '/new.js'])
-    const ask = await until(() => s(id).asks[0], 'the question'); expect(ask).toMatchObject({ kind: 'tool', title: 'Change settings that programs obey?', body: '.vscode/tasks.json' }); expect(fs.existsSync(path.join(s(id).dir, '.vscode'))).toBe(false)
+    const ask = await until(() => s(id).asks[0], 'the question'); expect(ask).toMatchObject({ kind: 'tool', title: 'Change settings that programs obey?', body: path.join('.vscode', 'tasks.json') }); expect(fs.existsSync(path.join(s(id).dir, '.vscode'))).toBe(false)
     m.answer(id, ask.id, 'allow'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, '.vscode/tasks.json'))).toBe(true); expect(fs.existsSync(path.join(s(id).dir, 'new.js'))).toBe(true)
   })
 
