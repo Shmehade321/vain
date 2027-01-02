@@ -1,16 +1,21 @@
 name: Check
+# Linux for everyday work. The slow Mac and Windows jobs, which also make the installers, run only when a person starts this workflow:
+# before a release, on main, and for changes that can behave differently there (Actions, Check, Run workflow).
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
+  push: { branches: [main], paths-ignore: ["**.md", "docs/**"] }
+  pull_request: { types: [opened, synchronize, reopened, ready_for_review], paths-ignore: ["**.md", "docs/**"] }
 permissions: { contents: read }
-concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "check-${{ github.event_name }}-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
   test:
+    # A draft is tested where it is written.
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -90,6 +95,7 @@ jobs:
   # The Intel app is made on an Apple Silicon machine, so it has to prove itself on a real Intel one.
   intel:
     needs: test
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
