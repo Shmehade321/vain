@@ -153,6 +153,9 @@ test('keyboard, narrow windows and speed with ten running sessions', async () =>
   await hear({ state: 'up' }); await expect(p.getByRole('heading', { level: 2, name: 'Session number 3' })).toBeVisible()
   const lane = p.getByRole('group', { name: 'Steps of Main agent' }).getByRole('button'); await lane.last().focus(); await p.keyboard.press('ArrowLeft'); await expect(lane.nth(-2)).toBeFocused(); await p.keyboard.press('Enter'); await expect(p.locator('.step.open')).toHaveCount(1)
   for (const [a, b] of [[1000, 700], [640, 800], [420, 700]] as const) { await size(a, b); await p.waitForTimeout(300); expect(await sideways(p)).toBeLessThanOrEqual(0) }
+  // A medium window has no room for both, so the changes cover the conversation until they are closed.
+  await size(1440, 900); await open('Changes'); const main = p.locator('main'), side = p.locator('.right.wide'); await expect(main).toBeVisible(); await size(1000, 700); await expect(main).toBeHidden()
+  const box = (await side.boundingBox())!; expect(box.x + box.width).toBeLessThanOrEqual(1001); expect(box.width).toBeGreaterThan(700); await shot('19-changes-medium'); await clean(p); await side.getByRole('button', { name: 'Close' }).click(); await expect(main).toBeVisible()
 })
 test('a session that starts small and moves up when the tests fail', async () => {
   r = await rig('small', (b) => { const t = JSON.stringify(b.messages), up = t.includes('it failed'), word = up ? 'right' : 'wrong'; return t.includes(`echo ${word}`) ? { text: up ? 'The total is right now.' : 'The total is fixed.' } : { tools: [sh(`echo ${word} > total.txt`)] } },

@@ -18,6 +18,16 @@ export function summary(l: Item[]): string {
   const t = [read && `read ${plural(read, 'file')}`, looked && `searched ${looked === 1 ? 'once' : `${looked} times`}`, wrote && `made ${plural(wrote, 'edit')}`, ran && `ran ${plural(ran, 'command')}`, rest && `took ${plural(rest, read + wrote + ran + looked ? 'other step' : 'step')}`].filter(Boolean).join(', ')
   return t[0]!.toUpperCase() + t.slice(1)
 }
+/** One row for each subagent that these steps started. Claude Code does not say which step started which, so there the name decides, in order. */
+export function parts<A extends { id: string; name: string; parent?: string }>(list: Item[], agents: A[], all: Item[] = list): { key: string; name: string; a?: A; i: Item }[] {
+  const starts = all.filter((i) => i.verb === SUB)
+  return list.flatMap((i) => {
+    const mine = i.agents?.flatMap((id) => agents.find((a) => a.id === id) ?? [])
+    if (mine?.length) return mine.map((a) => ({ key: `${i.id} ${a.id}`, name: mine.length > 1 || i.text.startsWith(a.name) ? a.name : `${a.name}: ${i.text}`, a, i }))
+    const same = starts.filter((x) => x.text === i.text), a = agents.filter((x) => x.parent && x.name === i.text)[same.indexOf(i)]
+    return [{ key: i.id, name: i.text, a, i }]
+  })
+}
 /** Puts the steps between two messages together. The running step stays on its own, and so do one that never ran and one that stands alone. */
 export function runs(items: Item[]): (Item | Item[])[] {
   const out: (Item | Item[])[] = []

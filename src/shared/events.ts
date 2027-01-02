@@ -63,6 +63,8 @@ export interface Item {
   blocked?: boolean
   /** It ended before it ran, such as by a pause at the question. */
   unrun?: boolean
+  /** The subagents this step started, where the agent program says which. */
+  agents?: string[]
   res?: string
   /** Estimated tokens the agent received, and what they would have been untrimmed. */
   sent?: number

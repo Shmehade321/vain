@@ -172,7 +172,7 @@ describe('real Antigravity', () => {
     const a = await ask(id), scout = s(id).agents[1]!; expect(scout.name).toBe('Test scout'); expect(a.agent).toBe(scout.id); expect(sessionCode(s(id))).toBe('ask')
     ;(m as any).live.get(id).run.hold(scout.id); m.answer(id, a.id, 'allow'); await nap(1500); expect(s(id).asks).toEqual([])
     const off = approve(id); (m as any).live.get(id).run.release(scout.id); await until(() => s(id).agents[1]!.code === 'done', 'the subagent'); await finished(id); off()
-    expect(s(id).agents).toHaveLength(2); expect(s(id).agents[1]!.items.filter((i) => i.verb === 'Ran')).toHaveLength(3); expect(main(id).items.at(-1)!.text).toBe('all done')
+    expect(s(id).agents).toHaveLength(2); expect(main(id).items.find((i) => i.verb === 'Started subagent')!.agents).toEqual([scout.id]); expect(s(id).agents[1]!.items.filter((i) => i.verb === 'Ran')).toHaveLength(3); expect(main(id).items.at(-1)!.text).toBe('all done')
   })
 
   it('refuses every step of a subagent the person stopped', async () => {

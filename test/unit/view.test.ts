@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Item } from '../../src/shared/events.ts'
-import { verbOf, lines, runs, summary } from '../../src/shared/view.ts'
+import { parts, verbOf, lines, runs, summary } from '../../src/shared/view.ts'
 
 let n = 0
 const step = (verb: string, more: Partial<Item> = {}): Item => ({ id: String(++n), kind: 'tool', t: 0, end: 1, verb, text: 'x', cat: 'files', ...more })
@@ -30,4 +30,13 @@ test('a step that was not carried out does not claim to be', () => {
 test('lines of a patch get the number they have in the file', () => {
   expect(lines('@@ -12,3 +12,4 @@ f()\n a\n-b\n+c\n+d\n e\n').map((l) => [l.kind, l.n || l.text])).toEqual([['at', '⋯ f()'], ['', 12], ['minus', 13], ['plus', 13], ['plus', 14], ['', 15]])
   expect(lines('@@ -1 +0,0 @@\n-gone\n\\ No newline at end of file').map((l) => [l.kind, l.n])).toEqual([['minus', 1], ['at', '']])
+})
+
+test('a started subagent is found by its id, and by its name only where the program gives no id', () => {
+  const agents = [{ id: 'main', name: 'Main' }, { id: 't1', name: 'Franklin', parent: 'main' }, { id: 'c-0', name: 'Scout', parent: 'main' }, { id: 'c-1', name: 'Tester', parent: 'main' }, { id: 'x', name: 'Look', parent: 'main' }, { id: 'y', name: 'Look', parent: 'main' }]
+  const sub = (text: string, o: Partial<Item> = {}) => step('Started subagent', { text, ...o }), find = (l: Item[], all = l) => parts(l, agents, all).map((p) => [p.name, p.a?.id])
+  expect(find([sub('Fix the tests', { agents: ['t1'] })])).toEqual([['Franklin: Fix the tests', 't1']])
+  expect(find([sub('Scout, Tester', { agents: ['c-0', 'c-1'] })])).toEqual([['Scout', 'c-0'], ['Tester', 'c-1']])
+  const [a, b] = [sub('Look'), sub('Look')]; expect(find([a!, b!])).toEqual([['Look', 'x'], ['Look', 'y']]); expect(find([b!], [a!, b!])).toEqual([['Look', 'y']])
+  expect(find([sub('Unknown')])).toEqual([['Unknown', undefined]])
 })

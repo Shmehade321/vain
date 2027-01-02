@@ -225,7 +225,7 @@ header h2 { flex: 0 1 auto; min-width: 80px; font-size: 15px; font-weight: 600; 
 .field.row { padding: 6px 0; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px } .field.row > span:first-child { font-weight: 400 } .field.row input { width: 130px; flex: none }
 .agent { display: flex; flex-direction: column; gap: 8px; padding-bottom: 20px; border-bottom: 1px solid var(--line) }
 
-@media (max-width: 1180px) { .app { grid-template-columns: 232px minmax(0, 1fr) auto } .right:not(.wide) { width: 290px } .app > .right.wide { grid-column: 2 / -1; grid-row: 2; z-index: 2; width: auto } .lane .who { flex-basis: 130px } }
+@media (max-width: 1180px) { .app { grid-template-columns: 232px minmax(0, 1fr) auto } .right:not(.wide) { width: 290px } .app > .right.wide { grid-column: 2 / -1; grid-row: 2; z-index: 2; width: auto } .app:has(> .right.wide) > main { grid-column: 2 / -1; visibility: hidden } .lane .who { flex-basis: 130px } }
 @container main (width < 900px) { header .place { display: none } }
 @media (max-width: 900px) {
   body { overflow: auto } #app, .app { height: auto; min-height: 100vh } .app { display: flex; flex-direction: column }

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { AgentKind, Item } from '../shared/events.ts'
 import { clock, tokens } from '../shared/format.ts'
 import type { AgentState } from '../shared/state.ts'
-import { runs, skipped, SUB, summary, verbOf } from '../shared/view.ts'
+import { parts, runs, skipped, SUB, summary, verbOf } from '../shared/view.ts'
 import { agentGlyph, Button, COL, Glyph, INK, Markdown, Mark } from './bits.tsx'
 import { AgentIcon, Icon, StepIcon } from './icons.tsx'
 import { AGENT, attempt, call, set } from './store.ts'
@@ -39,9 +39,9 @@ const Row = memo(({ session, agent, i, open, toggle, wait, k, who }: { k: AgentK
 })
 
 /** The subagents that one run of steps started, with what each is doing now. */
-const Parts = ({ list, agents, open }: { list: Item[]; agents: AgentState[]; open: (id: string) => void }) => <div class="parts">{list.map((i) => {
-  const a = agents.findLast((x) => x.parent && x.name === i.text), g = a ? agentGlyph(a.code) : i.ok === false ? 'err' : 'work'
-  return <button type="button" key={i.id} disabled={!a} onClick={() => a && open(a.id)}><Glyph g={g} /><span class="name">{i.text}</span><span class="to" style={{ color: g === 'need' || g === 'err' ? INK[g] : undefined }}>{a ? (a.code === 'held' ? 'Needs you' : a.code === 'done' ? 'Done' : a.now) : i.ok === false ? 'Did not start' : 'Starting'}</span></button>
+const Parts = ({ list, all, agents, open }: { list: Item[]; all: Item[]; agents: AgentState[]; open: (id: string) => void }) => <div class="parts">{parts(list, agents, all).map(({ key, name, a, i }) => {
+  const g = a ? agentGlyph(a.code) : i.ok === false ? 'err' : i.end === undefined ? 'work' : 'done'
+  return <button type="button" key={key} disabled={!a} onClick={() => a && open(a.id)}><Glyph g={g} /><span class="name">{name}</span><span class="to" style={{ color: g === 'need' || g === 'err' ? INK[g] : undefined }}>{a ? (a.code === 'held' ? 'Needs you' : a.code === 'done' ? 'Done' : a.now) : i.ok === false ? 'Did not start' : i.end === undefined ? 'Starting' : 'Started'}</span></button>
 })}</div>
 
 /** True for the first words after the person's message. */
@@ -67,7 +67,7 @@ export function Transcript({ session, k, a, quiet, step, setStep, back, asking, 
       {runs(list).map((r) => {
         if (!Array.isArray(r)) return row(r)
         const id = r[0]!.id, picked = r.some((i) => i.id === step), bad = r.filter((i) => i.ok === false && !i.refused && !i.unrun).length
-        if (r[0]!.verb === SUB) return <Fragment key={id}><Parts list={r} agents={agents} open={open} />{picked && r.filter((i) => i.id === step).map(row)}</Fragment>
+        if (r[0]!.verb === SUB) return <Fragment key={id}><Parts all={a.items} list={r} agents={agents} open={open} />{picked && r.filter((i) => i.id === step).map(row)}</Fragment>
         const on = picked || shown.includes(id)
         return <div class="run" key={id}><button type="button" class="sum" aria-expanded={on} onClick={() => { stick.current = false; if (picked) setStep(undefined); show(on ? shown.filter((x) => x !== id) : [...shown, id]) }}><Icon n="fold" size={12} /><span>{summary(r)}</span>{bad > 0 && <span class="bad">{bad} failed</span>}</button>{on && r.map(row)}</div>
       })}
