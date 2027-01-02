@@ -67,7 +67,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
   const ready = (async () => {
     await rpc.hello()
-    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
+    // Codex otherwise lets its own reviewer decide for many accounts, where vain says that the person is asked.
+    const base = { cwd: o.dir, approvalPolicy: o.approvals === 'ask' ? 'untrusted' : 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
     main = r.thread.id; model = r.model ?? model
     if (o.step && !level) {
@@ -86,7 +87,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     host.state(agent, 'work', 'Thinking')
     const id = threadOf(agent), t = turns.get(id)
     if (t) { try { await rpc.call('turn/steer', { threadId: id, input: text(words), expectedTurnId: t }); steered.set(agent, [...(steered.get(agent) ?? []), words]); return } catch { /* the turn just ended, so start a new one */ } }
-    const r = await rpc.call('turn/start', { threadId: id, input: text(words), ...(agent === 'main' && level ? now(level) : {}) })
+    const r = await rpc.call('turn/start', { threadId: id, input: text(words), approvalsReviewer: 'user', ...(agent === 'main' && level ? now(level) : {}) })
     if (agent === 'main' && level) model = now(level).model ?? model
     turns.set(id, r.turn.id)
     if (agent === 'main') host.received(words)

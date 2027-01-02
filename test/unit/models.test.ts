@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import { failed, inconclusive } from '../../src/service/step.ts'
 import { suggestCheck } from '../../src/service/setup.ts'
-import { rung, rungName, smaller, spent, usedBy, weighted } from '../../src/shared/models.ts'
+import { dollars, rung, rungName, smaller, spent, usedBy, weighted } from '../../src/shared/models.ts'
 import type { SessionState } from '../../src/shared/state.ts'
 
 const u = (input = 0, cacheWrite = 0, cacheRead = 0, output = 0) => ({ input, cacheWrite, cacheRead, output })
@@ -17,6 +17,7 @@ test('adds up a session by model, with the program\'s own count first', () => {
   const s = (...usage: object[]) => ({ agents: usage.map((x) => ({ usage: { context: 0, ...u(5), ...x } })) }) as unknown as SessionState
   expect(usedBy(s({ by: { a: u(1) } }, { by: { a: u(2), b: u(3) } }, {}))).toEqual({ a: u(3), b: u(3), '': u(5) })
   expect(usedBy(s({ exactBy: { a: u(10) }, since: { a: u(1), b: u(2) } }, { by: { c: u(9) } }))).toEqual({ a: u(11), b: u(2) }); expect(spent({ x: u(1), y: u(2) })).toBe(3)
+  expect(dollars(s({ cost: 0.11 }, {}, { cost: 0.05 }))).toBeCloseTo(0.16); expect(dollars(s({}, {}))).toBe(0)
 })
 test('reads and names where to start', () => {
   expect(rung('sonnet low')).toEqual({ model: 'sonnet', effort: 'low' }); expect(rung(' low ')).toEqual({ effort: 'low' }); expect(rung('gpt-6.2-sol')).toEqual({ model: 'gpt-6.2-sol' }); expect(rung('  ')).toBeUndefined()
