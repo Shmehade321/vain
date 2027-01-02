@@ -13,6 +13,13 @@ The first public beta. Run Claude, Codex and Google Antigravity side by side, se
 
 The first time you choose Claude, vain downloads Anthropic's Agent SDK from npm. It is not part of vain and is under Anthropic's terms.
 
+### Following the work
+
+- **The conversation is the main view.** Finished steps fold into one line, and what needs your answer stands out.
+- **Changes open beside it.** You see each changed file with line numbers and can commit from the same place.
+- **The rest is under Details:** subagents, background processes, context use with the cost when the agent reports it, and a timeline that you can turn on.
+- When an agent is held because it repeats a failure, you can let it continue, give it a hint, or undo its edits.
+
 ### Saving tokens
 
 **Start small** begins a session on a cheaper model, for example Sonnet instead of Opus, or GPT-6.1 Terra instead of Astra. Vain then runs your test command. If it fails, your own model goes on in the same conversation. If it passes, your own model reads the changes once, and the cheaper one checks and fixes what it finds. It is experimental and off at first. Turn it on in Settings. It needs a folder with a test command, and it does not work with Antigravity.
@@ -36,6 +43,6 @@ Vain can also choose the tools for each task and trim long command output. Both 
 
 - **The installers are not signed.** macOS and Windows stop them the first time. The README says how to open them. After an update, macOS may also ask whether vain may use your Keychain, where your API keys are. Choose Always Allow.
 - **Antigravity gives vain less control.** It always loads every skill and tool server it has, vain cannot trim its output, it has no sandbox in vain, and refusing a step ends its turn. It starts your tool servers again for each session.
-- **Safe auto is not a guarantee.** The checks are made by Anthropic and OpenAI and can be wrong. Claude Haiku 4.5 has no such check, so vain asks you there.
+- **Safe auto is not a guarantee.** The checks are made by Anthropic and OpenAI and can be wrong. In our sessions with real accounts they blocked nothing, so we have seen a blocked step only with a stand-in model. Claude Haiku 4.5 has no such check, so vain asks you there.
 - **Undo covers edits, not commands.** It restores files an agent changed with its edit tools, not what its commands did.
 - **Approval is per step, not a wall.** A command you allow can change files anywhere on your computer.
