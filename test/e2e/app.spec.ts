@@ -60,7 +60,7 @@ test('safe auto, chosen at the start and switched off in the session', async () 
   await p.getByLabel('Task', { exact: true }).fill('Make a file'); await p.getByLabel('When it wants to run a command').selectOption('auto'); await both(p); await shot('17-safe-auto-new')
   await p.getByRole('button', { name: 'Start session' }).click(); await expect(p.getByText('Made it.')).toBeVisible({ timeout: 30_000 }); expect(fs.existsSync(path.join(newest(r.w), 'made'))).toBe(true)
   const shield = p.getByRole('button', { name: 'Safe auto' }); await expect(shield).toHaveAttribute('aria-pressed', 'true'); await both(p); await shot('18-safe-auto-session'); await shield.click()
-  await expect(p.getByRole('button', { name: 'Ask every time' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
+  await expect(p.getByRole('button', { name: 'Ask me first' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
 })
 
 test('an Antigravity session, with settings of the repository', async () => {
@@ -106,13 +106,17 @@ test('a repository that brings its own settings, and files left out of a commit'
 })
 
 test('settings, missing programs and folders that are not repositories', async () => {
-  r = await rig('settings', () => ({ text: 'ok' }), (w) => { fs.mkdirSync(path.join(w.base, 'plain')); fs.writeFileSync(path.join(w.data, 'nothing'), '') }); await size(1440, 900); const p = r.page
+  r = await rig('settings', () => ({ text: 'ok' }), (w) => { fs.mkdirSync(path.join(w.base, 'plain')); fs.cpSync(w.repo, path.join(w.base, 'second'), { recursive: true }); fs.writeFileSync(path.join(w.data, 'nothing'), '') }); await size(1440, 900); const p = r.page
   await p.getByRole('button', { name: 'Settings' }).click(); await expect(p.getByText(/^Version \d/).first()).toBeVisible(); await both(p); await shot('10-settings')
   await p.getByRole('switch', { name: /Trim long/ }).click(); await expect(p.getByRole('switch', { name: /Trim long/ })).not.toBeChecked()
   await p.getByLabel(/identical failures/).fill('5'); await p.keyboard.press('Tab'); await expect.poll(() => JSON.parse(fs.readFileSync(path.join(r.w.data, 'settings.json'), 'utf8')).loopCount).toBe(5); expect(JSON.parse(fs.readFileSync(path.join(r.w.data, 'settings.json'), 'utf8')).savings.trim).toBe(false)
   await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, path.join(r.w.data, 'nothing')); await p.getByRole('button', { name: 'Choose program' }).first().click(); await expect(p.locator('.agent p.bad').first()).toBeVisible()
   await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, path.join(r.w.base, 'plain')); await p.getByRole('button', { name: 'New session' }).click()
   await expect(p.getByText('Vain cannot find Claude Code')).toBeVisible(); await p.getByRole('button', { name: 'Other folder' }).click(); await expect(p.getByRole('alert')).toContainText('not a Git repository'); await expect(p.getByRole('button', { name: 'Start session' })).toBeDisabled(); await clean(p)
+  // What was chosen before the first session is still there after a look at Settings.
+  await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, path.join(r.w.base, 'second')); await p.getByRole('button', { name: 'Other folder' }).click(); await expect(p.getByText(/^Works in its own copy of second/)).toBeVisible()
+  const how = p.getByLabel('When it wants to run a command'), codex = p.getByRole('group', { name: 'Agent' }).getByRole('button', { name: /^Codex/ }); await codex.click(); await how.selectOption('auto')
+  await p.getByRole('button', { name: 'Settings' }).click(); await p.getByRole('button', { name: 'New session' }).click(); await expect(p.getByText(/^Works in its own copy of second/)).toBeVisible(); await expect(codex).toHaveAttribute('aria-pressed', 'true'); await expect(how).toHaveValue('auto')
   for (const l of [{ state: 'failed', message: 'x' }, { state: 'connecting', keychain: true }]) await r.app.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows()[0]!.webContents.send('link', l), l)
   await expect(p.getByText(/choose Always Allow/)).toBeVisible(); await clean(p); await shot('11-keychain')
 })

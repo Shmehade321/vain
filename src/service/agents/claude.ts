@@ -65,21 +65,28 @@ export function billed(env: Record<string, string>, key?: string): Record<string
   return { ...own, ANTHROPIC_API_KEY: key }
 }
 
-/** Asks Claude Code which skills it has, its own included. Nothing is sent to a model. */
-export async function claudeSkills(program: string, env: Record<string, string>, cwd: string, trust: boolean): Promise<string[]> {
+type About = Awaited<ReturnType<Query['getContextUsage']>>
+/** Every skill Claude Code has, its own included. */
+export const claudeSkills = (program: string, env: Record<string, string>, cwd: string, trust: boolean) => about(program, env, cwd, trust, (u) => {
+  if (!u.skills) throw new Error('Claude Code did not name its skills')
+  return u.skills.skillFrontmatter.map((x) => x.name)
+})
+/** The model Claude Code would use: what `model` stands for, or the person's own choice or its default when nothing is named. */
+export const claudeModel = (program: string, env: Record<string, string>, cwd: string, trust: boolean, root: string, model?: string) => about(program, env, cwd, trust, (u) => u.model, { projectConfigRoot: root, ...(model ? { model } : {}) })
+/** Starts Claude Code only to ask it about itself. Nothing is sent to a model. */
+async function about<T>(program: string, env: Record<string, string>, cwd: string, trust: boolean, read: (u: About) => T, more: Options = {}): Promise<T> {
   const d = direct(program, env)
   let child: ChildProcess | undefined, end = () => {}, late: NodeJS.Timeout | undefined
   const q = sdk().query({
     prompt: (async function* (): AsyncGenerator<SDKUserMessage> { await new Promise<void>((r) => { end = r }) })(),
     options: {
-      cwd, env, pathToClaudeCodeExecutable: program, executable: 'node', settingSources: trust ? ['user', 'project', 'local'] : ['user'], settings: { disableAllHooks: true }, settingsDelivery: 'initialize', mcpServers: {}, strictMcpConfig: true,
+      cwd, env, ...more, pathToClaudeCodeExecutable: program, executable: 'node', settingSources: trust ? ['user', 'project', 'local'] : ['user'], settings: { disableAllHooks: true }, settingsDelivery: 'initialize', mcpServers: {}, strictMcpConfig: true,
       spawnClaudeCodeProcess: (s) => { child = spawn(d.cmd, [...d.args, ...(s.args[0] === program ? s.args.slice(1) : s.args)], { cwd: s.cwd, env: s.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }); child.on('error', () => {}); return child as unknown as ReturnType<NonNullable<Options['spawnClaudeCodeProcess']>> },
     },
   })
   try {
     const u = await Promise.race([q.getContextUsage(), new Promise<never>((_, no) => { late = setTimeout(() => no(new Error('Claude Code did not answer in 15 seconds')), 15_000) })])
-    if (!u.skills) throw new Error('Claude Code did not name its skills')
-    return u.skills.skillFrontmatter.map((x) => x.name)
+    return read(u)
   } finally {
     clearTimeout(late); end()
     if (child?.pid && child.exitCode === null && child.signalCode === null) await endTree(child.pid)
@@ -99,8 +106,8 @@ export function startClaude(o: RunOptions, host: Host): Run {
   const held = o.resume ? [mine ?? {}, mine ? merge(mine, last?.since) : was] : []
   let ours = { by: held[1] ?? {}, cost }
   let since: Record<string, Counts> = {}, counted = was, level = o.step?.level
-  if (o.step && !level) { const small = o.step.start ?? smaller('claude', o.model ?? ''); if (small) { level = { small, full: o.model ? { model: o.model } : {}, up: false }; host.level(level) } }
-  const small = level && !level.up ? level.small : {}, model = small.model ?? o.model
+  if (o.step && !level) { const own = o.model ?? o.usual, small = o.step.start ?? smaller('claude', o.usual ?? o.model ?? ''); if (small) { level = { small, full: own ? { model: own } : {}, up: false }; host.level(level) } }
+  const small = level && !level.up ? level.small : {}, model = small.model ?? (level?.up ? level.full.model : undefined) ?? o.model // A continued conversation stays on its last model unless one is named.
   const stopped = new Set<string>(), told = new Set<string>()
   const contexts = new Map<string, number>(), bare: string[] = []
   let window: number | undefined, stopping = false, ended = false, asked = false, waiting = true, child: ChildProcess | undefined, stderr = ''

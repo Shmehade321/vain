@@ -66,6 +66,8 @@ export interface RunOptions {
   env: Record<string, string>
   key?: string
   model?: string
+  /** The full name of the model that `model` stands for, or that the program uses when nothing is named. Only when it was needed and the program said it. */
+  usual?: string
   /** Set when the session may start on a cheaper setting, or already did. `start` is the person's own choice for that. */
   step?: { level?: Level; start?: Rung }
   approvals: Approvals

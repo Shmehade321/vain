@@ -9,16 +9,19 @@ import { signIn } from './dock.tsx'
 import { AGENT, app, attempt, bridge, call, PROGRAM, set } from './store.ts'
 
 const MAKER: Record<AgentKind, string> = { claude: 'Anthropic', codex: 'OpenAI', antigravity: 'Google' }
-const kept = { text: '' }
+/** What the person typed and chose, so that a look at Settings does not undo it. */
+let kept: { text: string, folder?: string, agent?: AgentKind, approvals?: Approvals, ruled?: string } = { text: '' }
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 export function NewSession() {
-  const [text, setText] = useState(kept.text), [folder, setFolder] = useState(app.settings.recents[0] ?? ''), [repo, setRepo] = useState<RepoInfo>(), [problem, setProblem] = useState<string>()
-  const [agent, setAgent] = useState<AgentKind>('claude'), [approvals, setApprovals] = useState<Approvals>('ask'), [model, setModel] = useState('')
+  const [text, setText] = useState(kept.text), [folder, setFolder] = useState(kept.folder ?? app.settings.recents[0] ?? ''), [repo, setRepo] = useState<RepoInfo>(), [problem, setProblem] = useState<string>()
+  const [agent, setAgent] = useState<AgentKind>(kept.agent ?? 'claude'), [approvals, setApprovals] = useState<Approvals>(kept.approvals ?? 'ask'), [model, setModel] = useState('')
   const [command, setCommand] = useState(''), [copy, setCopy] = useState<string[]>([]), [kit, setKit] = useState<Choice[]>(), [now, setNow] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState(false), [trust, setTrust] = useState(false), [look, setLook] = useState(0)
   const [check, setCheck] = useState('')
-  const touched = useRef(false)
+  const touched = useRef(!!kept.agent)
   /** The folder the person chose the permissions for. Looking at the folder takes a moment and must not undo that choice. */
-  const ruled = useRef<string | undefined>(undefined)
+  const ruled = useRef(kept.ruled)
+
+  const toFolder = (p: string) => { kept.folder = p; setFolder(p) }
 
   useEffect(() => {
     if (!folder) return
@@ -57,21 +60,21 @@ export function NewSession() {
     setBusy(true)
     const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: how, setup: { copy, command: command.trim() }, check: check.trim(), kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
     setBusy(false)
-    if (r) { kept.text = ''; set({ view: { at: 'session', id: r.id }, side: undefined }) }
+    if (r) { kept = { text: '' }; set({ view: { at: 'session', id: r.id }, side: undefined }) }
   }
   return <div class="page scroll"><div class="narrow">
     <h2 class="big">What needs doing?</h2>
     <div class="ask"><textarea class="task" rows={4} autofocus aria-label="Task" placeholder="For example: fix the flaky checkout test, or add a column to the orders database" value={text} onInput={(e) => { kept.text = e.currentTarget.value; setText(kept.text) }} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void start() } }} />
     <div class="line">
-      {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
-      <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) { setFolder(p); setLook((n) => n + 1) } }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
-      <select aria-label="When it wants to run a command" value={how} onChange={(e) => { ruled.current = folder; setApprovals(e.currentTarget.value as Approvals) }}>
+      {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => toFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
+      <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) { toFolder(p); setLook((n) => n + 1) } }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
+      <select aria-label="When it wants to run a command" value={how} onChange={(e) => { ruled.current = kept.ruled = folder; kept.approvals = e.currentTarget.value as Approvals; setApprovals(kept.approvals) }}>
         <option value="ask">Ask me first</option>
         <option value="auto" disabled={noAuto}>Safe auto{noAuto ? ' (not for Antigravity yet)' : ''}</option>
         <option value="sandbox" disabled={noSandbox}>Run in a sandbox{agent === 'antigravity' ? ' (not for Antigravity)' : noSandbox ? ' (not on Windows)' : ''}</option></select>
       <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || mustAllow || mustKey || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
     </div></div>
-    <div role="group" aria-label="Agent" class="choose">{AGENTS.map((k) => <button type="button" key={k} aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}><AgentIcon k={k} size={30} /><span><b>{AGENT[k]}</b><span class="hint">By {MAKER[k]}</span></span></button>)}</div>
+    <div role="group" aria-label="Agent" class="choose">{AGENTS.map((k) => <button type="button" key={k} aria-pressed={agent === k} onClick={() => { touched.current = true; kept.agent = k; setAgent(k) }}><AgentIcon k={k} size={30} /><span><b>{AGENT[k]}</b><span class="hint">By {MAKER[k]}</span></span></button>)}</div>
     <p class="hint">{how === 'auto' ? `${AGENT[agent]} works without asking about each step. Its own safety check looks at risky steps and blocks the dangerous ones, which uses some extra tokens. It can miss things.`
       : how === 'sandbox' ? `${AGENT[agent]} runs commands in its sandbox, and asks only when the sandbox blocks something.`
       : agent === 'antigravity' ? 'You are asked before each command, also those you always allow in Antigravity. What you forbid there stays forbidden.' : 'You are asked before commands. Edits inside its own copy go ahead, and your own agent rules still apply.'}</p>
