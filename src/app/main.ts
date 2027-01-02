@@ -16,7 +16,7 @@ app.setPath('userData', path.join(dir, 'window'))
 app.setName('vain')
 app.setAppUserModelId('io.github.shmehade321.vain') // Windows shows vain's name and icon on notifications and the taskbar by this.
 
-let win: BrowserWindow | undefined, client: Client | undefined, link: Link = { state: 'connecting' }, quitting = false, heard = false, unlocked = false
+let win: BrowserWindow | undefined, client: Client | undefined, link: Link = { state: 'connecting' }, quitting = false, heard = false, notice: Promise<void> | undefined
 const keys = new Keys(dir), themeFile = path.join(dir, 'theme')
 const tell = (channel: string, v: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, v) }
 const setLink = (l: Link) => { link = l; tell('link', l) }
@@ -30,8 +30,9 @@ function launch() {
 }
 /** MacOS asks before a new build may read a saved key, and everything here waits for the answer. So the window has to say it first. */
 async function beforeKeys() {
-  if (process.platform !== 'darwin' || unlocked || !keys.any()) return
-  unlocked = true
+  if (process.platform === 'darwin' && keys.any()) await (notice ??= showNotice()) // Shared, so a new connection cannot read a key before the window has said it.
+}
+async function showNotice() {
   for (let i = 0; i < 50 && !(heard && win?.isVisible()); i++) await new Promise((r) => setTimeout(r, 100))
   setLink({ state: 'connecting', keychain: true })
   await new Promise((r) => setTimeout(r, 300))
