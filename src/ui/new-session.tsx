@@ -47,9 +47,10 @@ export function NewSession() {
   const noSandbox = agent === 'antigravity' || (agent === 'claude' && app.platform === 'win32'), noAuto = agent === 'antigravity'
   const how: Approvals = (approvals === 'sandbox' && noSandbox) || (approvals === 'auto' && noAuto) ? 'ask' : approvals
   const small = app.settings.savings.step && agent !== 'antigravity'
+  const mustKey = agent === 'claude' && !!info?.found && !info.hasKey && !info.envKey
   const mustAllow = agent === 'antigravity' && !!repo?.brings[agent].what.length && !trust
   const start = async () => {
-    if (!repo || !text.trim() || busy || mustAllow) return
+    if (!repo || !text.trim() || busy || mustAllow || mustKey) return
     setBusy(true)
     const r = await attempt(() => call('session.create', { repo: repo.root, prompt: text, agent, model: model.trim() || undefined, approvals: how, setup: { copy, command: command.trim() }, check: check.trim(), kit: chosen, remember: now, trust: trust ? repo.brings[agent].print : undefined }).catch((e) => { if (e.code === 'changed') setLook((n) => n + 1); throw e }))
     setBusy(false)
@@ -62,11 +63,11 @@ export function NewSession() {
       <div role="group" aria-label="Agent" class="pair">{AGENTS.map((k) => <Button key={k} kind="line" aria-pressed={agent === k} onClick={() => { touched.current = true; setAgent(k) }}><span class={`name ${k}`}><AgentIcon k={k} size={14} /></span>{AGENT[k]}</Button>)}</div>
       {recents.length > 0 && <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}>{recents.map((r) => <option value={r} key={r}>{base(r)}</option>)}</select>}
       <Button kind={folder ? 'line' : 'go'} onClick={async () => { const p = await attempt(() => bridge.pickFolder()); if (p) { setFolder(p); setLook((n) => n + 1) } }}>{folder ? 'Other folder' : 'Choose a folder'}</Button>
-      <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || mustAllow || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
+      <span class="grow" /><Button kind="go" disabled={!repo || !text.trim() || busy || mustAllow || mustKey || !info?.found} onClick={() => void start()}>{busy ? 'Starting' : 'Start session'}</Button>
     </div>
     {problem && <div class="card bad" role="alert"><p>{problem}</p><div class="acts"><Button kind="line" onClick={() => setLook((n) => n + 1)}>Check again</Button></div></div>}
     {info && !info.found && <div class="card need"><h3>Vain cannot find {PROGRAM[agent]}</h3><p>{info.error ?? `Install it, or choose where it is in Settings.`}</p><div class="acts"><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Open Settings</Button><Button kind="line" onClick={() => void attempt(() => call('agents.refresh', {}))}>Look again</Button></div></div>}
-    {agent === 'claude' && info?.found && !info.hasKey && !info.envKey && <div class="card need"><h3>Claude needs an API key</h3><p>Anthropic does not let other apps use a Claude plan. Max, Ultra and Team plans include monthly API credits that can pay for a key.</p><div class="acts"><Button kind="go" onClick={() => set({ view: { at: 'settings' } })}>Add a key in Settings</Button></div></div>}
+    {mustKey && <div class="card need"><h3>Claude needs an API key</h3><p>Anthropic does not let other apps use a Claude plan. Max, Ultra and Team plans include monthly API credits that can pay for a key.</p><div class="acts"><Button kind="go" onClick={() => set({ view: { at: 'settings' } })}>Add a key in Settings</Button></div></div>}
     {agent !== 'claude' && info?.found && info.signedIn === false && !info.hasKey && !info.envKey && <div class="card need"><h3>{AGENT[agent]} is not signed in</h3><p>Sign in with your own plan, or add an API key in Settings.</p><div class="acts"><Button kind="go" onClick={() => void signIn(agent)}>Sign in</Button><Button kind="line" onClick={() => set({ view: { at: 'settings' } })}>Use an API key</Button></div></div>}
     {repo && <p class="hint">Works in its own copy of {repo.name}, starting from the last commit on {repo.branch}.{repo.dirty ? ` ${plural(repo.dirty, 'uncommitted change')} in your folder will not be included.` : ''}{command.trim() ? <> First it runs <span class="mono">{command.trim()}</span>, which you can change below.</> : ''}{small ? (check.trim() ? <> It starts small, and moves up to your model if <span class="mono">{check.trim()}</span> fails. Vain runs that command without asking.</> : ' Add a test command below to start small and save tokens.') : ''}</p>}
     {repo && repo.brings[agent].what.length > 0 && <section class="card need"><h3>This repository brings its own {AGENT[agent]} settings</h3><p>They can run programs without asking you. Allow them only if you trust the people who wrote them.</p>

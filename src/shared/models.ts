@@ -38,6 +38,8 @@ export function usedBy(s: { agents: Pick<SessionState['agents'][number], 'usage'
   for (const a of s.agents) for (const [m, c] of Object.entries(a.usage.by ?? { '': a.usage })) out[m] = add(out[m], c)
   return out
 }
+/** What a session cost in dollars, as the agent program reports it. The main agent's count includes its subagents; a second look has its own. */
+export const dollars = (s: { agents: Pick<SessionState['agents'][number], 'usage'>[] }) => s.agents.reduce((n, a) => n + (a.usage.cost ?? 0), 0)
 export const spent = (by: Record<string, Counts>) => Object.entries(by).reduce((n, [m, c]) => n + weighted(c, m), 0)
 
 /** A model and how hard it thinks. What is missing stays as the person has it. */

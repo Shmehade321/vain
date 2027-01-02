@@ -44,6 +44,10 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const refused = new Set<string>()
   /** What its safety check said no to, with the reason, and the last no in each running turn. */
   const blocked = new Map<string, string>(), no = new Map<string, string>()
+  /** Finished steps whose file changes vain is still writing down. */
+  const noting = new Map<string, Set<Promise<void>>>()
+  /** The newest turn of each thread, also after it has ended. */
+  const newest = new Map<string, string>()
   /** What each subagent runs on, where Codex says so. It may differ from the main agent's model. */
   const models = new Map<string, string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
@@ -68,6 +72,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
   }
   const ready = (async () => {
     await rpc.hello()
+    // Codex otherwise lets its own reviewer decide for many accounts, so each call names who decides.
     const base = { cwd: o.dir, ...rules(), sandbox: 'workspace-write', config, ...(level?.full.model || o.model ? { model: level?.full.model ?? o.model } : {}), ...(o.key ? { modelProvider: 'vain' } : {}), ...(o.bare ? { baseInstructions: o.bare, environments: [], ephemeral: true } : {}) }
     const r = o.resume ? await rpc.call('thread/resume', { threadId: o.resume, ...base }) : await rpc.call('thread/start', base)
     main = r.thread.id; model = r.model ?? model
@@ -124,7 +129,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
       no.set(p.threadId, why)
       if (p.targetItemId) blocked.set(p.targetItemId, why)
       else host.item(agent, { id: `blocked-${p.reviewId}`, kind: 'note', text: `Codex's safety check blocked ${p.action?.type === 'networkAccess' ? `a connection to ${reveal(oneLine(String(p.action.host), 200))}` : 'a step'}: ${why}`, cat: 'chat', end: Date.now() })
-    } else if (m === 'turn/started') { no.delete(p.threadId); turns.set(p.threadId, p.turn.id); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
+    } else if (m === 'turn/started') { no.delete(p.threadId); turns.set(p.threadId, p.turn.id); newest.set(p.threadId, p.turn.id); stopped.delete(agent); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
@@ -132,7 +137,10 @@ export function startCodex(o: RunOptions, host: Host): Run {
       steps.set(i.id, step)
       if (i.type === 'fileChange') { files.set(i.id, i.changes); before.set(i.id, new Map(i.changes.map((c: any) => [c.path, peek(path.resolve(o.dir, c.path))]))) }
       host.item(agent, { id: i.id, kind: 'tool', ...d })
-    } else if (m === 'item/completed') void completed(agent, p)
+    } else if (m === 'item/completed') {
+      const all = noting.get(agent) ?? new Set(), one = completed(agent, p).finally(() => all.delete(one))
+      noting.set(agent, all.add(one))
+    }
     else if (m === 'thread/tokenUsage/updated') {
       const last = p.tokenUsage.last, t = p.tokenUsage.total
       const cut = (u: any) => ({ input: Math.max(0, u.inputTokens - u.cachedInputTokens - (u.cacheWriteInputTokens ?? 0)), cacheWrite: u.cacheWriteInputTokens ?? 0, cacheRead: u.cachedInputTokens, output: u.outputTokens })
@@ -146,18 +154,23 @@ export function startCodex(o: RunOptions, host: Host): Run {
     else if (m === 'turn/completed') {
       turns.delete(p.threadId)
       host.unask(agent)
-      const s = p.turn.status
-      if (s === 'completed') cut.delete(agent)
-      if (s === 'completed') host.state(agent, 'done', 'Finished')
-      else if (s === 'failed') {
-        const e = p.turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
-        if (agent === 'main') finish({ stderr: '', reported }); else host.state(agent, 'failed', oneLine(reported.message, 160))
-      } else if (!held.has(agent)) {
-        // Codex ends the turn by itself after several blocked steps in a row.
-        const why = stopped.has(agent) ? undefined : no.get(p.threadId)
-        if (why && agent === 'main') finish({ stderr: '', reported: { kind: 'blocked', message: why } })
-        else host.state(agent, 'stopped', why ? 'Stopped after its safety check blocked several steps' : 'Stopped')
-      }
+      if (p.turn.status === 'completed') cut.delete(agent)
+      // The turn is over only when its edits are written down, or Undo would miss them. By then a newer turn may have begun, or the person may have stopped it.
+      const left = noting.get(agent), quiet = held.has(agent)
+      if (left?.size) void Promise.allSettled(left).then(() => { if (!stopping && !turns.has(p.threadId) && newest.get(p.threadId) === p.turn.id && !stopped.has(agent)) over(agent, p.turn, quiet) })
+      else over(agent, p.turn, quiet)
+    }
+  }
+  function over(agent: string, turn: any, quiet: boolean) {
+    if (turn.status === 'completed') host.state(agent, 'done', 'Finished')
+    else if (turn.status === 'failed') {
+      const e = turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
+      if (agent === 'main') finish({ stderr: '', reported }); else host.state(agent, 'failed', oneLine(reported.message, 160))
+    } else if (!quiet) {
+      // Codex ends the turn by itself after several blocked steps in a row.
+      const why = stopped.has(agent) ? undefined : no.get(threadOf(agent))
+      if (why && agent === 'main') finish({ stderr: '', reported: { kind: 'blocked', message: why } })
+      else host.state(agent, 'stopped', why ? 'Stopped after its safety check blocked several steps' : 'Stopped')
     }
   }
 

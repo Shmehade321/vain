@@ -9,6 +9,7 @@ export class Keys {
   private file: string
   constructor(dir: string) { this.file = path.join(dir, 'keys.json') }
   private read(): Partial<Record<AgentKind, string>> { try { return JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch { return {} } }
+  any() { return Object.keys(this.read()).length > 0 }
   private safe() { return safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text') }
   get(k: AgentKind): string | undefined { const v = this.read()[k]; if (!v || !this.safe()) return undefined; try { return safeStorage.decryptString(Buffer.from(v, 'base64')) } catch { return undefined } }
   set(k: AgentKind, key: string | null) {

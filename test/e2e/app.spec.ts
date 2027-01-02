@@ -111,6 +111,8 @@ test('settings, missing programs and folders that are not repositories', async (
   await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, path.join(r.w.data, 'nothing')); await p.getByRole('button', { name: 'Choose program' }).first().click(); await expect(p.locator('.agent p.bad').first()).toBeVisible()
   await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, path.join(r.w.base, 'plain')); await p.getByRole('button', { name: 'New session' }).click()
   await expect(p.getByText('Vain cannot find Claude Code')).toBeVisible(); await p.getByRole('button', { name: 'Other folder' }).click(); await expect(p.getByRole('alert')).toContainText('not a Git repository'); await expect(p.getByRole('button', { name: 'Start session' })).toBeDisabled(); await clean(p)
+  for (const l of [{ state: 'failed', message: 'x' }, { state: 'connecting', keychain: true }]) await r.app.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows()[0]!.webContents.send('link', l), l)
+  await expect(p.getByText(/choose Always Allow/)).toBeVisible(); await clean(p); await shot('11-keychain')
 })
 
 test('keyboard, narrow windows and speed with ten running sessions', async () => {

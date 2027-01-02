@@ -1,9 +1,9 @@
-# Puts the installers of a finished Check run on main into a draft release. Publishing the draft is a person's step.
+# Puts the installers of a finished Check run on main, started by hand so that it covers every system, into a draft release. Publishing the draft is a person's step.
 name: Draft release
 on:
   workflow_dispatch:
     inputs:
-      run: { description: Number of the finished Check run on main, required: true, type: string }
+      run: { description: Number in the address of a finished Check run on main that was started by hand, required: true, type: string }
 permissions: { contents: write, actions: read }
 
 jobs:
@@ -17,7 +17,7 @@ jobs:
         run: |
           [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::Give the number of a run"; exit 1; }
           read -r path event branch result sha < <(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '[.path, .event, .head_branch, .conclusion, .head_sha] | join(" ")')
-          [ "$path $event $branch $result" = ".github/workflows/check.yml push main success" ] || { echo "::error::Not a finished Check run on main: $path $event $branch $result"; exit 1; }
+          [ "$path $event $branch $result" = ".github/workflows/check.yml workflow_dispatch main success" ] || { echo "::error::Not a finished Check run on main that was started by hand: $path $event $branch $result"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with: { ref: "${{ steps.run.outputs.sha }}", persist-credentials: false }

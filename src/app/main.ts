@@ -16,7 +16,7 @@ app.setPath('userData', path.join(dir, 'window'))
 app.setName('vain')
 app.setAppUserModelId('io.github.shmehade321.vain') // Windows shows vain's name and icon on notifications and the taskbar by this.
 
-let win: BrowserWindow | undefined, client: Client | undefined, link: Link = { state: 'connecting' }, quitting = false
+let win: BrowserWindow | undefined, client: Client | undefined, link: Link = { state: 'connecting' }, quitting = false, heard = false, unlocked = false
 const keys = new Keys(dir), themeFile = path.join(dir, 'theme')
 const tell = (channel: string, v: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, v) }
 const setLink = (l: Link) => { link = l; tell('link', l) }
@@ -27,6 +27,14 @@ function launch() {
   // The service is a separate process, so closing or losing the window does not stop any agent.
   const p = spawn(process.execPath, [path.join(root, 'service', 'main.mjs').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dir, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', VAIN_VERSION: __VERSION__ } })
   p.on('error', () => {}); p.unref()
+}
+/** MacOS asks before a new build may read a saved key, and everything here waits for the answer. So the window has to say it first. */
+async function beforeKeys() {
+  if (process.platform !== 'darwin' || unlocked || !keys.any()) return
+  unlocked = true
+  for (let i = 0; i < 50 && !(heard && win?.isVisible()); i++) await new Promise((r) => setTimeout(r, 100))
+  setLink({ state: 'connecting', keychain: true })
+  await new Promise((r) => setTimeout(r, 300))
 }
 async function attach(first = true): Promise<void> {
   if (first) setLink({ state: 'connecting' })
@@ -39,6 +47,7 @@ async function attach(first = true): Promise<void> {
   c.onPush = (p) => { notify(p); tell('push', p) }
   c.onClose = () => { if (client !== c || quitting) return; client = undefined; void attach() }
   if (!compatible(c.ready)) return setLink({ state: 'old', working: c.ready.working, must: true })
+  await beforeKeys()
   for (const k of AGENTS) { const key = keys.get(k); if (key) await c.call('key.set', { agent: k, key }) }
   setLink(old ? { state: 'old', working: c.ready.working, must: false } : { state: 'up' })
 }
@@ -81,7 +90,7 @@ const reply = (channel: string, f: (...a: any[]) => unknown) => ipcMain.handle(c
 })
 const OWN = new Set<string>(['key.set', 'shutdown'])
 reply('call', (method: Method, params) => { if (OWN.has(method)) throw new UserError('Refused'); if (!client) throw new UserError('Vain is reconnecting to its background service. Try again in a moment.', 'closed'); return client.call(method, params) })
-reply('ready', () => tell('link', link))
+reply('ready', () => { heard = true; tell('link', link) })
 reply('pick', async (what: 'folder' | 'file') => (await dialog.showOpenDialog(win!, { properties: [what === 'folder' ? 'openDirectory' : 'openFile'], buttonLabel: 'Choose' })).filePaths[0])
 reply('copy', (t: string) => clipboard.writeText(String(t)))
 reply('theme', (t: string) => { if (t === 'dark' || t === 'light') { fs.writeFileSync(themeFile, t); win?.setBackgroundColor(t === 'dark' ? '#0f1618' : '#e6ecec') } })

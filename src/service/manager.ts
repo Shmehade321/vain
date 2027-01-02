@@ -482,6 +482,7 @@ export class Manager {
     const agent = `look-${Date.now()}`, asked = this.asked(s)
     this.emit(id, { type: 'agent', id: agent, name: 'Second look', parent: 'main' })
     this.emit(id, { type: 'now', agent, now: 'Reading the changes' })
+    this.emit(id, { type: 'now', agent: 'main', now: 'Waiting for the second look' })
     const over = (code: 'done' | 'stopped', now: string) => { if (this.live.get(id) === l && this.agent(id, agent).code !== 'stopped') this.emit(id, { type: 'agentState', agent, code, now }) }
     const one = look(START[s.agent], { ...o, model: s.level!.full.model ?? s.model, step: undefined, bare: ROLE, resume: undefined, used: {}, approvals: 'ask', kit: s.kit.map((k) => ({ ...k, on: false })), trimOver: 0 }, question(asked, files), { pid: (pid) => { me.pid = pid }, usage: (usage) => { if (this.live.get(id) === l) this.emit(id, { type: 'usage', agent, usage }) } })
     me.look = one; l.looked = asked.length
