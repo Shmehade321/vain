@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-/** Lists visible text that is too faint or too small. Disabled controls are exempt, as in WCAG. */
+/** Lists visible text that is too faint or too small. Disabled controls and logos are exempt, as in WCAG. */
 export const faint = (p: Page): Promise<string[]> => p.evaluate(() => {
   type C = [number, number, number, number]
   const parse = (c: string): C => { const n = c.match(/[\d.]+/g)!.map(Number); return [n[0]!, n[1]!, n[2]!, n[3] ?? 1] }
@@ -9,7 +9,7 @@ export const faint = (p: Page): Promise<string[]> => p.evaluate(() => {
   const bad = new Set<string>(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   while (w.nextNode()) {
     const el = w.currentNode.parentElement!, text = w.currentNode.textContent!.trim()
-    if (!text || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest(':disabled, script, style, .sr')) continue
+    if (!text || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest(':disabled, script, style, .sr, .tile')) continue
     const layers: C[] = []; for (let e: Element | null = el; e; e = e.parentElement) layers.push(parse(getComputedStyle(e).backgroundColor))
     const bg = layers.reverse().reduce((a, b) => over(b, a), [0, 0, 0, 1] as C), s = getComputedStyle(el), fg = over(parse(s.color), bg), [x, y] = [lum(fg), lum(bg)].sort((a, b) => b - a) as [number, number]
     const ratio = (x + 0.05) / (y + 0.05)

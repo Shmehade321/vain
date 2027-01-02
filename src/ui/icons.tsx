@@ -21,11 +21,15 @@ export const StepIcon = ({ verb }: { verb: string }) => <Line d={STEP.find(([r])
 export const Folder = () => <Line size={13} d="M2 4.5V12.5h12V5.5H8L6.5 3.5H2z" />
 export const Branch = () => <Line size={13} d="M4.5 5.5v5M4.5 5.5a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM4.5 13.9a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM11.5 6.9a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 0 0 0 3.4zM11.5 6.9c0 2.3-3 2.1-7 3.6" />
 
+/** The chrome of the window: open a part of the screen, or close it. */
+export const Sign = { plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', details: 'M2 3h12v10H2zM10 3v10', changes: 'M8 2.5v7M4.5 6h7M4.5 13h7', fold: 'M6 3.5L10.5 8 6 12.5' } as const
+export const Icon = ({ n, size = 15 }: { n: keyof typeof Sign; size?: number }) => <Line d={Sign[n]} size={size} />
+
 /**
  * Codex shows its maker's own icon, unchanged, because OpenAI's rules allow that to name its product and forbid a lookalike.
- * Claude and Antigravity show vain's own signs, because Anthropic's logos and Google's product icons need written
- * permission: rays, and a ball that floats above the ground.
+ * Anthropic's logos and Google's product icons need written permission. Claude shows vain's own sign, and Antigravity the
+ * first letters of its name, which people can read without having seen them before.
  */
-const SIGN = { claude: 'M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11', antigravity: 'M8 1.8a3.6 3.6 0 1 0 0 7.2a3.6 3.6 0 0 0 0-7.2zM5.8 11.6h4.4M3 14.2h10' }
-export const AgentIcon = ({ k, size = 12 }: { k: AgentKind; size?: number }) => k === 'codex' ? <img class="ico" src={codex} alt="" width={size + 4} height={size + 4} /> : <Line d={SIGN[k]} size={size} width={2} />
-export const AgentTag = ({ k }: { k: AgentKind }) => <span class={`tag ${k}`}><AgentIcon k={k} />{AGENT[k]}</span>
+export const AgentIcon = ({ k, size = 20 }: { k: AgentKind; size?: number }) => k === 'codex' ? <img class="ico" src={codex} alt="" width={size} height={size} />
+  : <span class={`tile ${k}`} aria-hidden="true" style={{ width: size, height: size, borderRadius: size * 0.27 }}>{k === 'claude' ? <Line d="M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11" size={size * 0.64} width={1.8} /> : <svg width={size} height={size} viewBox="0 0 20 20"><text x="10" y="13.6" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">Ag</text></svg>}</span>
+export const AgentTag = ({ k, size = 18 }: { k: AgentKind; size?: number }) => <span class="tag"><AgentIcon k={k} size={size} />{AGENT[k]}</span>

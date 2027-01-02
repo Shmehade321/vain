@@ -12,7 +12,9 @@ Vain is a desktop app for the [Claude Code](https://code.claude.com), [Codex](ht
 
 ## What it does
 
-- **Shows every agent on one timeline.** Taller blocks used more tokens, dashed outlines were trimmed, red failed.
+- **Shows one clear question at a time.** Each session is a calm conversation. Steps fold into one line, and only what needs you stands out.
+- **Opens the code changes beside the conversation.** See every changed file with line numbers, then commit from the same place.
+- **Keeps the details one click away.** Subagents, background processes, context use, and a timeline where taller blocks used more tokens, dashed outlines were trimmed and red failed.
 - **Shows what is running.** Subagents, dev servers, test runs and tool servers, with their load, their log and a Stop button.
 - **Starts small (experimental, off at first).** If the folder has a test command, a session begins on a cheaper setting. Without one, it uses your own model. For Claude that is Sonnet instead of Opus, for Codex GPT-6.1 Terra instead of Astra. When the agent says it is finished, vain runs your test command. If that fails, your own model goes on in the same conversation. If it passes, your own model reads the request and the changes once, and the cheaper one checks and fixes what it finds. You can turn this second look off. Neither catches everything.
 - **Loads only what a task needs (experimental, off at first).** As you type, vain picks the skills and tool servers your words mention and tells you why. You can switch any of them. Antigravity always loads everything it has.
