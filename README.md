@@ -92,4 +92,4 @@ Thirty tasks show a large drop in quality, not a small one. `--tasks long` runs 
 
 Vain is under the [MIT license](LICENSE). The Claude Agent SDK is not part of vain. Vain downloads it from Anthropic's npm package, and it is under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance).
 
-Vain is an independent project. OpenAI, Anthropic and Google do not make, sponsor or endorse it. Codex and its icon belong to OpenAI, Claude Code belongs to Anthropic, and Antigravity belongs to Google. The icon in `assets/agents/` only names the product it stands for, is shown unchanged, and is not covered by vain's license.
+Vain is an independent project. OpenAI, Anthropic and Google do not make, sponsor or endorse it. Codex and its icon belong to OpenAI, Claude Code belongs to Anthropic, and Antigravity and its icon belong to Google. The icons in `assets/agents/` only name the products they stand for, are shown unchanged, and are not covered by vain's license.
