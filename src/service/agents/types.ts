@@ -33,8 +33,8 @@ export interface Host {
   native(id: string): void
   /** The agent has these words, or everything handed to it so far. */
   received(text?: string): void
-  /** Runs before a step. The person may refuse it, or allow it without a second question. */
-  before(step: Step): Promise<{ deny?: string; allow?: boolean }>
+  /** Runs before a step. The person may refuse it, or allow it without a second question. `person` marks their own no. */
+  before(step: Step): Promise<{ deny?: string; allow?: boolean; person?: boolean }>
   /** Runs after a step. */
   after(step: Step, outcome: Outcome): Promise<void>
   edited(agent: string, path: string, before: string | null, after: string | null): void

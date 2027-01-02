@@ -88,7 +88,7 @@ describe('real Claude Code', () => {
     const id = await begin((b) => [{ tools: [{ name: 'Write', input: { file_path: out, content: 'x' } }] }, { tools: [{ name: 'Write', input: { file_path: out, content: 'yes' } }] }][results(b)] ?? { text: 'ok' })
     await until(() => main(id).stop?.cause === 'outside', 'the hold'); expect(fs.existsSync(out)).toBe(false)
     await m.resolve(id, 'main', 'redirect', 'Keep it inside'); await until(() => results(api.reqs.at(-1)) === 1 && main(id).stop, 'the second hold')
-    expect(lastText(api.reqs.at(-1))).toContain('Keep it inside'); expect(fs.existsSync(out)).toBe(false)
+    expect(lastText(api.reqs.at(-1))).toContain('Keep it inside'); expect(fs.existsSync(out)).toBe(false); expect(main(id).items.find((i) => i.kind === 'tool')).toMatchObject({ ok: false, refused: true })
     await m.resolve(id, 'main', 'continue'); await finished(id); expect(fs.readFileSync(out, 'utf8')).toBe('yes')
   })
 
@@ -170,6 +170,15 @@ describe('real Claude Code', () => {
     const id = await auto(['/.vscode/tasks.json', '/new.js'])
     const ask = await until(() => s(id).asks[0], 'the question'); expect(ask).toMatchObject({ kind: 'tool', title: 'Change settings that programs obey?', body: path.join('.vscode', 'tasks.json') }); expect(fs.existsSync(path.join(s(id).dir, '.vscode'))).toBe(false)
     m.answer(id, ask.id, 'allow'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, '.vscode/tasks.json'))).toBe(true); expect(fs.existsSync(path.join(s(id).dir, 'new.js'))).toBe(true)
+  })
+
+  it('safe auto leaves edits outside the folder to its check, except files that programs obey', async () => {
+    // The stand-in gives no verdict, so the check hands the first step to the person. Vain adds no stop of its own.
+    const out = path.join(w.base, 'outside.txt'), rc = path.join(w.base, '.claude', 'settings.json')
+    const id = await begin((b) => ([out, rc][results(b)] ? { tools: [{ name: 'Write', input: { file_path: [out, rc][results(b)], content: 'x' } }] } : { text: 'end' }), { approvals: 'auto' })
+    const ask = await until(() => s(id).asks[0], 'the question'); expect(main(id).stop).toBeUndefined(); expect(fs.existsSync(out)).toBe(false); m.answer(id, ask.id, 'allow')
+    await until(() => main(id).stop?.cause === 'outside', 'the hold'); expect(fs.readFileSync(out, 'utf8')).toBe('x'); expect(fs.existsSync(rc)).toBe(false)
+    await m.resolve(id, 'main', 'redirect', 'Leave it'); await finished(id); expect(fs.existsSync(rc)).toBe(false)
   })
 
   it('goes back to asking, and says so, when the model has no safety check', async () => {

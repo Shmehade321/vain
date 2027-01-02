@@ -154,6 +154,7 @@ export function startClaude(o: RunOptions, host: Host): Run {
     if (skill && left.has(skill)) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The person left this skill out of the session. Go on without it.' } }
     const v = await host.before(s)
     await gate(agent, signal)
+    if (v.person) refused.add(s.id)
     if (v.deny !== undefined) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: v.deny } }
     if (s.writes) before.set(s.id, { path: s.writes, hash: await hashFile(o.dir, s.writes) })
     const additionalContext = context(agent)

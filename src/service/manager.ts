@@ -19,7 +19,7 @@ import { Detector, type Failure } from './detector.ts'
 import { loginEnv, paid, PROGRAM } from './find.ts'
 import { addWorktree, atRisk, changes, checkRepo, commit, removeWorktree, Snapshots, undoEdits, unpin } from './git.ts'
 import { handover } from './handover.ts'
-import { inside } from './paths.ts'
+import { inside, obeyed, real } from './paths.ts'
 import { brought, covers } from './trust.ts'
 import { all, COLD, end, endTree, label, type Mark, memory, type P, readTail, strays, tree } from './procs.ts'
 import { copyFiles, runSetup } from './setup.ts'
@@ -45,7 +45,7 @@ interface Live {
   snaps: Snapshots
   detector: Detector
   asks: Map<string, (a: Answer) => void>
-  waits: Map<string, (v: { deny?: string; allow?: boolean }) => void>
+  waits: Map<string, (v: { deny?: string; allow?: boolean; person?: boolean }) => void>
   /** `given` means the program that runs now has it, but has not shown so yet. */
   unsent: { agent: string; id: string; text: string; given?: boolean; /** Not the person's own words. */ note?: boolean }[]
   bg: Map<string, Bg>
@@ -371,11 +371,13 @@ export class Manager {
 
   private actions(id: string, agent: string): Stop['actions'] { return ['redirect', 'continue', ...(this.agent(id, agent).edits.length ? (['undo'] as const) : [])] }
 
-  private async before(id: string, step: Step): Promise<{ deny?: string; allow?: boolean }> {
+  private async before(id: string, step: Step): Promise<{ deny?: string; allow?: boolean; person?: boolean }> {
     const s = this.state(id)
     if (!step.writes || inside(s.dir, step.writes)) return {}
     // Claude Code lets these through by itself. Antigravity asks about them, because vain makes it ask about everything.
     if (this.agentOwnFolder(await loginEnv(), step.writes)) return { allow: s.agent === 'antigravity' }
+    // In Safe auto the agent's own check judges this step like a command that writes there. Files that programs obey stay with the person.
+    if (s.approvals === 'auto' && !obeyed(real(step.writes))) return {}
     this.holdFor(id, step.agent, {
       cause: 'outside', head: 'Wants to change a file outside its folder', text: 'The file is not part of this session, so vain held the step before it happened. Nothing was changed.',
       proof: [{ a: 'File', b: step.writes }, { a: 'Session folder', b: s.dir }], actions: ['redirect', 'continue'],
@@ -677,7 +679,7 @@ export class Manager {
       l.waits.delete(agent); l.detector.reset(agent)
       this.emit(id, { type: 'cleared', agent, how: action === 'redirect' ? 'Redirected by you' : 'Continuing' })
       if (action === 'redirect') this.emit(id, { type: 'item', agent, item: { id: `u-${randomBytes(5).toString('hex')}`, kind: 'user', text: words!, cat: 'chat', sent: estimate(words!), end: Date.now() } })
-      if (wait) wait(action === 'redirect' ? { deny: `The person stopped this step and said: ${words}` } : { allow: true })
+      if (wait) wait(action === 'redirect' ? { deny: `The person stopped this step and said: ${words}`, person: true } : { allow: true })
       else l.run?.release(agent, action === 'redirect' ? words : undefined)
       return {}
     }

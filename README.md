@@ -57,7 +57,7 @@ macOS and Windows are the targets. Linux is used for development.
 
 ## Limits worth knowing
 
-- By default an agent asks before commands. Claude Code and Codex run some commands that only read without asking, and your own rules for them can allow more. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands.
+- By default an agent asks before commands. Claude Code and Codex run some commands that only read without asking, and your own rules for them can allow more. A command you allow can change files anywhere on your computer. Vain holds *file edits* outside the session's folder, not shell commands. In Safe auto the agent's own check judges those edits.
 - *Safe auto* stops most questions. The agent's own safety check, made by Anthropic or OpenAI, looks at risky steps and blocks the dangerous ones. It uses some extra tokens and can miss things, so do not use it where a mistake cannot be undone. It is not available for Antigravity.
 - Undo restores files the agent changed with its edit tools. It does not undo what its commands did or what you have committed, and it leaves a file alone if something else changed it since.
 - Claude Code does not let vain trim the output of a command that failed. For Codex, vain sets Codex's own output limit.
