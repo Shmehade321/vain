@@ -60,7 +60,7 @@ test('safe auto, chosen at the start and switched off in the session', async () 
   await p.getByLabel('Task', { exact: true }).fill('Make a file'); await p.getByLabel('When it wants to run a command').selectOption('auto'); await both(p); await shot('17-safe-auto-new')
   await p.getByRole('button', { name: 'Start session' }).click(); await expect(p.getByText('Made it.')).toBeVisible({ timeout: 30_000 }); expect(fs.existsSync(path.join(newest(r.w), 'made'))).toBe(true)
   const shield = p.getByRole('button', { name: 'Safe auto' }); await expect(shield).toHaveAttribute('aria-pressed', 'true'); await both(p); await shot('18-safe-auto-session'); await shield.click()
-  await expect(p.getByRole('button', { name: 'Ask every time' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
+  await expect(p.getByRole('button', { name: 'Ask me first' })).toBeVisible(); await p.locator('#reply').fill('Now the other'); await p.keyboard.press('Enter'); await expect(p.getByLabel('What it wants to run')).toHaveText('touch ../outside')
 })
 
 test('an Antigravity session, with settings of the repository', async () => {

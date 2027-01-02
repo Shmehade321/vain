@@ -127,6 +127,11 @@ it('looks again when a message cut the second look off, also without new changes
   expect(n).toBe(2); expect(checks(id)).toEqual(['Passed']); expect(s(id).agents.filter((a) => a.name === 'Second look').map((a) => a.now)).toEqual(['Gave no answer', 'Found nothing wrong'])
   await m.send(id, 'main', 'Thanks'); await until(() => main(id).items.filter((i) => i.text === 'done').length === 3, 'the answer'); await finished(id); expect(n).toBe(2)
 }, 60_000)
+it.each([[undefined, {}, 'claude-opus-5-6', 'claude-sonnet-5-6 medium'], ['opus', {}, 'opus', 'claude-sonnet-5-6 medium'], [undefined, { model: 'haiku' }, 'claude-haiku-5-5', 'claude-haiku-5-5 low']])('asks Claude Code which model it would use, to start below it: %s %j', async (model, own, full, first) => {
+  await open('claude'); fs.mkdirSync(path.join(w.home, '.claude'), { recursive: true }); fs.writeFileSync(path.join(w.home, '.claude/settings.json'), JSON.stringify(own))
+  const id = await begin('claude', () => ({ text: 'ok' }), { model }); await finished(id)
+  expect(api.reqs.map(how)).toEqual([first]); expect(s(id).level!.full.model).toBe(full)
+}, 60_000)
 it('checks the work of a Codex subagent that finishes after the main agent, and counts it by its own model', async () => {
   await open('codex')
   const id = await begin('codex', (b) => {
@@ -135,6 +140,7 @@ it('checks the work of a Codex subagent that finishes after the main agent, and 
     return t.includes('function_call_output') ? { text: 'done' } : { tools: [{ name: 'spawn_agent', input: { task_name: 'fix', message: 'SUBTASK fix', model: 'gpt-6-luna', fork_turns: 'none' }, namespace: 'collaboration' }] }
   })
   await until(() => main(id).code === 'done', 'the main agent'); expect(s(id).agents[1]?.code).toBe('work'); expect(checks(id)).toEqual([])
+  expect(s(id).agents[1]!.name).toBe('fix'); expect(main(id).items.find((i) => i.verb === 'Started subagent')).toMatchObject({ text: 'fix', ok: true, agents: [s(id).agents[1]!.id] })
   const t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
   await until(() => checks(id)[0] === 'Passed', 'the check'); clearInterval(t); await finished(id)
   const ran = [...new Set(api.reqs.map((r: any) => r.model))].sort(); expect(Object.keys(usedBy(s(id))).sort()).toEqual(ran); expect(ran).toEqual(['gpt-6-luna', 'gpt-6.1-terra'])

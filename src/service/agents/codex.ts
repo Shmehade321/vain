@@ -105,6 +105,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
   /** The content of a file right now, or null. Read at once, because Codex does not wait for vain. */
   const peek = (f: string): Buffer | null => { try { return fs.readFileSync(f) } catch { return null } }
 
+  const nameOf = (i: any) => oneLine(String(i.agentPath ?? '').split('/').at(-1)!.replaceAll('_', ' ') || 'Subagent', 60)
   function show(p: any): { verb: string; text: string; cat: 'files' | 'out' | 'chat' } | undefined {
     const i = p.item
     switch (i.type) {
@@ -113,6 +114,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
       case 'mcpToolCall': return { verb: `Used ${i.server}`, text: i.tool, cat: 'out' }
       case 'webSearch': return { verb: 'Searched the web for', text: i.query ?? '', cat: 'out' }
       case 'collabAgentToolCall': return i.tool === 'spawnAgent' ? { verb: 'Started subagent', text: oneLine(i.prompt ?? '', 80), cat: 'chat' } : undefined
+      // Newer models start subagents this way. The agent's path ends with the name the main agent gave it.
+      case 'subAgentActivity': return i.kind === 'started' ? { verb: 'Started subagent', text: nameOf(i), cat: 'chat' } : undefined
     }
     return undefined
   }
@@ -130,10 +133,11 @@ export function startCodex(o: RunOptions, host: Host): Run {
       no.set(p.threadId, why)
       if (p.targetItemId) blocked.set(p.targetItemId, why)
       else host.item(agent, { id: `blocked-${p.reviewId}`, kind: 'note', text: `Codex's safety check blocked ${p.action?.type === 'networkAccess' ? `a connection to ${reveal(oneLine(String(p.action.host), 200))}` : 'a step'}: ${why}`, cat: 'chat', end: Date.now() })
-    } else if (m === 'turn/started') { no.delete(p.threadId); turns.set(p.threadId, p.turn.id); newest.set(p.threadId, p.turn.id); stopped.delete(agent); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else host.state(agent, 'work', 'Thinking') }
+    } else if (m === 'turn/started') { no.delete(p.threadId); turns.set(p.threadId, p.turn.id); newest.set(p.threadId, p.turn.id); stopped.delete(agent); if (held.has(agent)) { cut.add(agent); void interrupt(p.threadId) } else { host.state(agent, 'work', 'Thinking'); host.now(agent, 'Thinking') } }
     else if (m === 'item/started') {
       const d = show(p), i = p.item
       if (!d) return
+      if (i.type === 'subAgentActivity' && (names.get(i.agentThreadId) ?? 'Subagent') === 'Subagent') known(i.agentThreadId, nameOf(i))
       const step: Step = { agent, id: i.id, tool: i.type, command: i.type === 'commandExecution' ? unwrap(i.command) : undefined, key: i.type === 'commandExecution' ? unwrap(i.command) : `${d.verb} ${d.text}` }
       steps.set(i.id, step)
       if (i.type === 'fileChange') { files.set(i.id, i.changes); before.set(i.id, new Map(i.changes.map((c: any) => [c.path, peek(path.resolve(o.dir, c.path))]))) }
@@ -194,6 +198,7 @@ export function startCodex(o: RunOptions, host: Host): Run {
     if (step && i.type === 'collabAgentToolCall' && i.receiverThreadIds?.length) host.itemDone(agent, i.id, { agents: i.receiverThreadIds })
     if (i.agentThreadId && i.model) models.set(i.agentThreadId, i.model)
     if (!step) return
+    if (i.type === 'subAgentActivity') { host.itemDone(agent, i.id, { ok: true, agents: [i.agentThreadId] }); return }
     const ok = i.status === 'completed' && !(typeof i.exitCode === 'number' && i.exitCode !== 0)
     const why = blocked.get(i.id)
     if (why !== undefined) { blocked.delete(i.id); host.itemDone(agent, i.id, { ok: false, blocked: true, detail: why }); return }

@@ -9,7 +9,7 @@ import { rung, rungName, type Level } from '../shared/models.ts'
 import { clean, DEFAULTS, type Settings } from '../shared/settings.ts'
 import { alive, sessionCode, type SessionState } from '../shared/state.ts'
 import { startAntigravity } from './agents/antigravity.ts'
-import { claudeSkills, startClaude } from './agents/claude.ts'
+import { billed, claudeModel, claudeSkills, startClaude } from './agents/claude.ts'
 import { startCodex } from './agents/codex.ts'
 import type { Answer, Host, Outcome, Run, RunOptions, Step } from './agents/types.ts'
 import { explain, type Ended } from './causes.ts'
@@ -263,7 +263,10 @@ export class Manager {
   private async options(s: SessionState, program: string) {
     const env = await loginEnv(), found = await this.catalog(s.repo, s.agent).catch(() => undefined), servers = found?.servers ?? {}
     const others = s.agent === 'claude' && s.kit.some((k) => !k.on && k.kind === 'skill' && k.name.includes(':')) ? await this.skills(program, env, s.repo) : undefined
-    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(s.id), program, env: { ...env, VAIN_RUN: randomBytes(6).toString('hex') }, key: this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined, model: s.model, step: this.step(s), approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
+    const key = this.settings.auth[s.agent] === 'key' ? this.keys[s.agent] : undefined, step = this.step(s)
+    // Which model is cheaper depends on the one the person would get, and Claude Code names that only when it is asked.
+    const usual = s.agent === 'claude' && step && !step.level && !step.start && !/^claude-/.test(s.model ?? '') ? await claudeModel(program, billed(env, key), s.dir, this.trusted('claude', s.repo, s.dir), s.model).catch((e) => { console.error('reading the model of Claude Code failed', e); return undefined }) : undefined
+    const o: RunOptions = { dir: s.dir, root: s.repo, outputs: this.store.outputs(s.id), program, env: { ...env, VAIN_RUN: randomBytes(6).toString('hex') }, key, model: s.model, usual, step, approvals: s.agent === 'antigravity' ? 'ask' : s.approvals, kit: s.kit, servers, others: others?.filter((n) => !s.kit.some((k) => k.kind === 'skill' && k.name === n)), resume: s.native, used: Object.fromEntries(s.agents.map((a) => [a.id, a.usage])), trust: this.trusted(s.agent, s.repo, s.dir) && (s.agent !== 'codex' || !!brought(s.dir, 'codex').print), trimOver: this.settings.savings.trim ? this.settings.trimOver : 0 }
     return { o, found, servers }
   }
   /** `mine` turns false when the person stops, archives or restarts meanwhile. Check it after every wait. */
