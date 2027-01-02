@@ -39,6 +39,8 @@ export function startCodex(o: RunOptions, host: Host): Run {
   const now = (l: Level) => (l.up ? l.full : { ...l.full, ...l.small })
   const turns = new Map<string, string>(), cut = new Set<string>(), before = new Map<string, Map<string, Buffer | null>>(), names = new Map<string, string>(), held = new Set<string>(), steered = new Map<string, string[]>(), stopped = new Set<string>(), totals = new Map<string, any>()
   const refused = new Set<string>()
+  /** Finished steps whose file changes vain is still writing down. */
+  const noting = new Map<string, Set<Promise<void>>>()
   /** What each subagent runs on, where Codex says so. It may differ from the main agent's model. */
   const models = new Map<string, string>()
   const steps = new Map<string, Step>(), files = new Map<string, { path: string; kind: { type: string; move_path?: string | null }; diff: string }[]>()
@@ -119,7 +121,10 @@ export function startCodex(o: RunOptions, host: Host): Run {
       steps.set(i.id, step)
       if (i.type === 'fileChange') { files.set(i.id, i.changes); before.set(i.id, new Map(i.changes.map((c: any) => [c.path, peek(path.resolve(o.dir, c.path))]))) }
       host.item(agent, { id: i.id, kind: 'tool', ...d })
-    } else if (m === 'item/completed') void completed(agent, p)
+    } else if (m === 'item/completed') {
+      const all = noting.get(agent) ?? new Set(), one = completed(agent, p).finally(() => all.delete(one))
+      noting.set(agent, all.add(one))
+    }
     else if (m === 'thread/tokenUsage/updated') {
       const last = p.tokenUsage.last, t = p.tokenUsage.total
       const cut = (u: any) => ({ input: Math.max(0, u.inputTokens - u.cachedInputTokens - (u.cacheWriteInputTokens ?? 0)), cacheWrite: u.cacheWriteInputTokens ?? 0, cacheRead: u.cachedInputTokens, output: u.outputTokens })
@@ -133,14 +138,19 @@ export function startCodex(o: RunOptions, host: Host): Run {
     else if (m === 'turn/completed') {
       turns.delete(p.threadId)
       host.unask(agent)
-      const s = p.turn.status
-      if (s === 'completed') cut.delete(agent)
-      if (s === 'completed') host.state(agent, 'done', 'Finished')
-      else if (s === 'failed') {
-        const e = p.turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
-        if (agent === 'main') finish({ stderr: '', reported }); else host.state(agent, 'failed', oneLine(reported.message, 160))
-      } else if (!held.has(agent)) host.state(agent, 'stopped', 'Stopped')
+      if (p.turn.status === 'completed') cut.delete(agent)
+      // The turn is over only when its edits are written down, or Undo would miss them. A new turn may have begun by then.
+      const left = noting.get(agent), quiet = held.has(agent)
+      if (left?.size) void Promise.allSettled(left).then(() => { if (!stopping && !turns.has(p.threadId)) over(agent, p.turn, quiet) })
+      else over(agent, p.turn, quiet)
     }
+  }
+  function over(agent: string, turn: any, quiet: boolean) {
+    if (turn.status === 'completed') host.state(agent, 'done', 'Finished')
+    else if (turn.status === 'failed') {
+      const e = turn.error, reported = { message: e?.message ?? 'The turn failed', ...kindOf(e?.codexErrorInfo) }
+      if (agent === 'main') finish({ stderr: '', reported }); else host.state(agent, 'failed', oneLine(reported.message, 160))
+    } else if (!quiet) host.state(agent, 'stopped', 'Stopped')
   }
 
   async function completed(agent: string, p: any) {
