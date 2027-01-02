@@ -49,6 +49,7 @@ async function attach(first = true): Promise<void> {
   c.onClose = () => { if (client !== c || quitting) return; client = undefined; void attach() }
   if (!compatible(c.ready)) return setLink({ state: 'old', working: c.ready.working, must: true })
   await beforeKeys()
+  if (client !== c) return // The connection closed during the wait, and its replacement sends the keys.
   for (const k of AGENTS) { const key = keys.get(k); if (key) await c.call('key.set', { agent: k, key }) }
   setLink(old ? { state: 'old', working: c.ready.working, must: false } : { state: 'up' })
 }
