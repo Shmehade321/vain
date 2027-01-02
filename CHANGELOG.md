@@ -30,7 +30,7 @@ Vain can also choose the tools for each task and trim long command output. Both 
 
 ### Known limits
 
-- **The installers are not signed.** macOS and Windows stop them the first time. The README says how to open them.
+- **The installers are not signed.** macOS and Windows stop them the first time. The README says how to open them. After an update, macOS may also ask whether vain may use your Keychain, where your API keys are. Choose Always Allow.
 - **Antigravity gives vain less control.** It always loads every skill and tool server it has, vain cannot trim its output, it has no sandbox in vain, and refusing a step ends its turn. It starts your tool servers again for each session.
 - **Undo covers edits, not commands.** It restores files an agent changed with its edit tools, not what its commands did.
 - **Approval is per step, not a wall.** A command you allow can change files anywhere on your computer.
