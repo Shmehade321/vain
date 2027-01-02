@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { Cat } from '../shared/events.ts'
 import { bytes, clock, plural, tokens } from '../shared/format.ts'
-import { rungName, spent, usedBy } from '../shared/models.ts'
+import { dollars, rungName, spent, usedBy } from '../shared/models.ts'
 import type { Proc } from '../shared/protocol.ts'
 import { running, type SessionState } from '../shared/state.ts'
 import { agentGlyph, Button, COL, Glyph, INK, Switch } from './bits.tsx'
@@ -56,13 +56,13 @@ function Procs({ id, procs, now }: { id: string; procs: Proc[]; now: number }) {
 const NAMES: Record<Cat, string> = { files: 'Files read and changed', out: 'Command output', chat: 'Messages' }
 function Context({ s, pct, used }: { s: SessionState; pct?: number; used: number }) {
   const [draft, setDraft] = useState<string>(), [busy, setBusy] = useState(false)
-  const main = s.agents[0]!, items = main.items.filter((i) => i.t >= s.handoverAt), sum = (c: Cat) => items.filter((i) => i.cat === c).reduce((n, i) => n + (i.sent ?? 0), 0)
+  const main = s.agents[0]!, paid = dollars(s), items = main.items.filter((i) => i.t >= s.handoverAt), sum = (c: Cat) => items.filter((i) => i.cat === c).reduce((n, i) => n + (i.sent ?? 0), 0)
   const parts = (['files', 'out', 'chat'] as const).map((c) => [NAMES[c], sum(c), COL[c]] as const), rest = Math.max(0, main.usage.context - parts.reduce((n, p) => n + p[1], 0)), rows = [['Instructions and tools', rest, 'var(--base)'] as const, ...parts], top = Math.max(1, ...rows.map((r) => r[1]))
   const saved = s.agents.flatMap((a) => a.items).reduce((n, i) => n + (i.raw && i.sent !== undefined ? i.raw - i.sent : 0), 0), idle = !s.agents.some((a) => ['work', 'held', 'paused'].includes(a.code))
   return <>
     <p class="hint">{main.usage.context ? `${tokens(main.usage.context)} tokens in the main conversation${pct !== undefined ? `, ${pct}% of the model's ${tokens(main.usage.window!)}` : ''}` : 'The agent has not reported its use yet.'}</p>
     {main.usage.context > 0 && <section aria-label="What fills the context">{rows.map(([n, v, c]) => <div class="bar" key={n}><div><span>{n}</span><span class="num">about {tokens(v)}</span></div><div aria-hidden="true"><div style={{ width: `${(v / top) * 100}%`, background: c }} /></div></div>)}</section>}
-    <p class="hint">{[saved ? `Trimming kept about ${tokens(saved)} tokens out.` : '', used ? `All agents together used about ${tokens(used)} cost-weighted tokens${main.usage.cost && app.settings.auth[s.agent] === 'key' ? `, about $${main.usage.cost.toFixed(2)}` : ''}.` : ''].filter(Boolean).join(' ')}</p>
+    <p class="hint">{[saved ? `Trimming kept about ${tokens(saved)} tokens out.` : '', used ? `All agents together used about ${tokens(used)} cost-weighted tokens${paid && app.settings.auth[s.agent] === 'key' ? `, about $${paid.toFixed(2)}` : ''}.` : ''].filter(Boolean).join(' ')}</p>
     {s.level && <section><h2>Started small</h2><p class="hint">{s.level.up ? `Moved up from ${rungName(s.level.small)} to ${rungName(s.level.full, 'your own setting')}.` : `Works on ${rungName(s.level.small)}. Moves up to ${rungName(s.level.full, 'your own setting')} if ${s.check} fails.`}</p>
       {!s.level.up && <div class="acts"><Button kind="line" onClick={() => void attempt(() => call('session.up', { id: s.id }))}>Move up now</Button></div>}</section>}
     {main.items.length > 1 && <><h2>New conversation</h2>

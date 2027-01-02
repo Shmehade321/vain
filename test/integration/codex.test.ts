@@ -52,6 +52,13 @@ describe('real Codex', () => {
     m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(s(id).dir, 'asked'))).toBe(false)
   })
 
+  it.each(['ask', 'sandbox'] as const)('asks the person in "%s", also when their Codex settings let its own reviewer decide', async (approvals) => {
+    const f = path.join(w.home, '.codex/config.toml'); fs.writeFileSync(f, `approvals_reviewer = "auto_review"\n${fs.readFileSync(f, 'utf8')}`)
+    const yes = { text: JSON.stringify({ risk_level: 'low', user_authorization: 'high', outcome: 'allow', rationale: 'fine' }) }, step = { name: 'exec_command', input: { cmd: 'touch ../../../asked', sandbox_permissions: 'require_escalated', justification: 'test' } }
+    const id = await begin((b) => (b.client_metadata?.['x-openai-subagent'] === 'guardian' ? yes : outs(b) ? { text: 'ok' } : { tools: [step] }), { approvals })
+    const ask = await until(() => s(id).asks[0], 'the question'); m.answer(id, ask.id, 'deny'); await finished(id); expect(fs.existsSync(path.join(w.data, 'asked'))).toBe(false)
+  })
+
   it('does not call a step refused when the question went away by a pause', async () => {
     const id = await begin((b) => (outs(b) ? { text: 'ok' } : { tools: [run('touch asked')] })); await until(() => s(id).asks[0], 'the question')
     m.pause(id); const i = await until(() => main(id).items.find((x) => x.verb === 'Ran' && x.end), 'the step to end'); expect(i).toMatchObject({ ok: false, unrun: true }); expect(i.refused).toBeUndefined()

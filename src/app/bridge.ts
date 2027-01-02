@@ -1,7 +1,7 @@
 import type { AgentKind } from '../shared/events.ts'
 import type { Method, Params, Push, Result } from '../shared/protocol.ts'
 
-export type Link = { state: 'connecting' } | { state: 'up' } | { state: 'old'; working: number; must: boolean } | { state: 'failed'; message: string }
+export type Link = { state: 'connecting'; /** The system may be asking about the saved keys now. */ keychain?: boolean } | { state: 'up' } | { state: 'old'; working: number; must: boolean } | { state: 'failed'; message: string }
 export type Command = 'new' | 'settings' | 'next' | 'previous'
 /** Everything the window can reach outside itself. */
 export interface Bridge {

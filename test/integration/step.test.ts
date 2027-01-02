@@ -111,6 +111,7 @@ it('can stop only the second look, or the whole session during it', async () => 
   const during = async () => {
     const id = await begin('claude', slow), t = setInterval(() => { for (const a of s(id)?.asks ?? []) m.answer(id, a.id, 'allow') }, 50)
     await until(() => s(id).agents.some((a) => a.name === 'Second look'), 'the look'); clearInterval(t)
+    expect(s(id).agents[0]!.now).toBe('Waiting for the second look')
     return { id, look: () => s(id).agents.find((a) => a.name === 'Second look')! }
   }
   const a = await during(); await expect(m.send(a.id, a.look().id, 'hello')).rejects.toThrow('takes no messages')
